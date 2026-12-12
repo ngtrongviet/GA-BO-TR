@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lira"
+version = "0.1.0"
+description = "LIRA: Landscape-Informed Routing of Acquisition maximisation for Trust-Region Bayesian Optimisation (built on the GA-BO-TR research code)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Research use" }
+# Versions of the GP stack are pinned to the ones recorded in the legacy
+# Phase-3 reproducibility manifest (BoTorch 0.17.2 / GPyTorch 1.15.2) and the
+# BBOB generator to the ioh version used for the legacy sweep (0.3.22).
+# torch itself is intentionally left unpinned so that the CPU wheel can be used
+# on the laptop and the CUDA wheel on the desktop (see docs/reproducibility).
+dependencies = [
+    "torch>=2.3",
+    "botorch==0.17.2",
+    "gpytorch==1.15.2",
+    "numpy>=1.26",
+    "scipy>=1.10",
+    "pandas>=2.0",
+    "scikit-learn>=1.2",
+    "cma==4.6.0",          # legacy used 3.2.2, which is incompatible with NumPy 2 (required by ioh 0.3.22 wheels); see docs D-13
+    "ioh==0.3.22",
+    "joblib>=1.3",
+    "pyyaml>=6.0",
+    "matplotlib>=3.7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "ruff>=0.4", "nbformat>=5.9", "nbclient>=0.8", "ipykernel>=6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: tests that take more than ~30 s (deselect with -m 'not slow')",
+    "regression: comparisons against the legacy GA-BO-TR implementation / stored results",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::FutureWarning",
+    "ignore:.*InputDataWarning.*",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "NPY"]
+ignore = ["E501", "B905", "UP007"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/lira/legacy/*" = ["ALL"]   # verbatim port of notebook code; do not restyle

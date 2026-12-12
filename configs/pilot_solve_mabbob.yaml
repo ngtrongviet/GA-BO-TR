@@ -1,0 +1,27 @@
+# Milestone 3/4 pilot: all solvers x {EI, LogEI} on a random subsample of frozen BBOB problems.
+name: pilot_solve_mabbob_v1
+type: solve
+description: >
+  Cross-generator test set (MA-BBOB) for the selector pilot.
+  B = 2000 acquisition evaluations, shared probe P = 256, 3 replicates, grad_cost = 0.
+frozen_dirs: [raw/pilot_capture_mabbob_v1/frozen]
+max_problems: 192
+subsample_seed: 0
+base_seed: 0
+device: cpu
+acquisitions: [ei, logei]
+budgets: [2000]
+probe_sizes: [256]
+replicates: 3
+grad_cost: 0.0
+feature_probe_sizes: [64, 128, 256, 512, 1024]
+feature_probe_seeds: [0, 1, 2]       # == replicate indices, so P=256 features match each replicate's probe
+solvers:
+  lbfgsb: {name: lbfgsb}
+  ga:     {name: ga}
+  cmaes:  {name: cmaes}
+  sobol:  {name: sobol}
+reference:                          # high-budget LogEI runs used only for the empirical reference max M_hat
+  - {key: lbfgsb_10k, name: lbfgsb, budget: 10000, params: {num_restarts: 50}}
+  - {key: cmaes_10k,  name: cmaes,  budget: 10000}
+  - {key: sobol_10k,  name: sobol,  budget: 10000}
