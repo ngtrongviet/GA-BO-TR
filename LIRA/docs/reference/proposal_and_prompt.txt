@@ -1,0 +1,803 @@
+
+
+<pasted_content id="0862">
+Proposal: Landscape-Aware Inner-Solver Selection for Trust-Region Bayesian Optimization
+Dec 9, 2026 · @Someone
+Summary
+This proposal turns the GA-BO-TR study into a method paper for a Q1 journal, first choice Swarm and Evolutionary Computation. Its claim: inside trust-region Bayesian optimization (TR-BO), the solver that maximizes the acquisition function is a hidden design choice. A cheap look at the acquisition landscape can choose it at every iteration.
+The method, working name LIRA (Landscape-Informed Routing of Acquisition maximization), evaluates the acquisition on a Sobol probe inside the trust region. Multi-start L-BFGS-B already evaluates such a probe to pick its starts, so the features cost no extra posterior calls. A selector then routes the inner problem to L-BFGS-B, a GA, CMA-ES or Sobol argmax at an equal evaluation budget, and the probe seeds the chosen solver.
+Three results would carry the paper:
+1.  Stake. The first measurement of inner suboptimality inside trust regions, with a closed-loop test of what a perfect router could buy at equal budget.
+2.  Mechanism. A rank-invariance design. GA, CMA-ES and Sobol argmax make identical choices under EI and LogEI wherever computed EI orders points as LogEI does. L-BFGS-B does not, so numerical failures separate from multimodality.
+3.  Payoff. A selector that generalizes to held-out functions and to a second problem generator, adds skill beyond trust-region context, and beats the best fixed solver, hybrid or budget split.
+The closest prior work, DB-SAEA (AAAI 2026), trains a reinforcement-learning policy on landscape features of the objective and the surrogate to control candidate generation and infill choice in multi-objective SAEAs. LIRA differs in the object (the acquisition inside the trust region), the decision (solver classes with different invariances), and the evidence (measured inner suboptimality). Four gates in the first five weeks decide whether LIRA is built. If the stake turns out small, the same data become a characterization paper for ACM TELO or Journal of Global Optimization.
+Why this direction
+The assessment lists ten directions. After the newest-paper scan and the library pass, six were scored again on what is still open and what weakens them. LIRA is the only one that is a new method, rests on a gap confirmed in full texts, and still yields a paper if its main bet fails.
+Direction
+What is still open
+What weakens it
+Verdict
+LIRA: landscape-informed inner-solver routing (assessment D1 and D10, sharpened)
+The acquisition landscape inside the trust region, the choice among solver classes, the measured inner gap, and the EI and LogEI identification
+The stake may be small. Gate G1 measures it in week 3
+Chosen
+Trust-region control from the inner population (D2)
+The inner population as a free signal for the radius
+One step from CMA-BO (Ngo et al., 2024), with little theory
+Later, as a LIRA extension
+Evolutionary constraint handling inside cEI (D6)
+Selection rules for constraints known only through a posterior
+SCBO (Eriksson & Poloczek, 2021) already makes constrained trust-region BO cheap, and the engineering suite is small
+Not now
+Diversity orthogonal to the posterior variance (D3)
+A redundancy theorem for distance-based diversity terms
+The repaired term may be inert inside a small box
+Not now. The theorem can join D8
+Convergence with an inexact population solver (D4)
+A narrow seam between TREGO and Kim et al.
+Likely to read as two known results joined
+Not now
+Silent-failure diagnostic study (D8)
+The power ceiling and the redundancy diagnostic
+No new method, so a lower ceiling
+Side paper, cheap
+The other four stay out. STREGO (Diouane et al., 2026) covers noisy trust regions (D5), and budget scaling (D7) is an experiment the protocol already runs. The prior corrections of Hvarfner et al. (2024) and Tang & Paulson (2026) occupy population-built surrogates (D9). Landscape-based mechanism selection (D10) is absorbed into LIRA, which meets the standard D10 demands: held-out functions and a second problem generator.
+Three properties decide the choice:
+1.  The riskiest test runs first. The stake rests on one experiment, the solver swap inside the same trust region. The GA-BO-TR data leave exactly this arm open, and it runs in week 3.
+2.  It is a method with theory and a stake. That is what Swarm and Evolutionary Computation and TEVC publish, and the evolutionary solvers in the portfolio sit inside their scope.
+3.  No outcome is wasted. If routing does not pay, the atlas and the 2×2 decomposition still make a characterization paper for TELO or JGO.
+Motivation
+Why the inner problem matters
+Bayesian optimization (BO) finds good solutions of expensive black-box functions within a few hundred evaluations. Each iteration fits a surrogate, usually a Gaussian process (GP), and then solves an inner problem: maximize an acquisition function over the search region. Trust-region BO (TR-BO) confines this inner problem to a box around the incumbent and resizes the box after every evaluation (Eriksson et al., 2019). Trust regions are now a common design for BO beyond a handful of dimensions (Diouane et al., 2023; Visser et al., 2025; Tang & Paulson, 2026).
+The inner problem is usually treated as solved. Regret analyses assume that the acquisition is maximized exactly (Srinivas et al., 2010). Software fixes one solver by convention: multi-start L-BFGS-B in BoTorch (Balandat et al., 2020), Thompson sampling over a candidate set in TuRBO (Eriksson et al., 2019), NSGA-II in HEBO (Cowen-Rivers et al.) and a genetic algorithm (GA) in GA-BO-TR. Papers describe the surrogate and the acquisition in detail but seldom the solver that maximizes it.
+The evidence says the choice matters. Fully maximizing the acquisition is the Bayes decision rule, yet it is often hard in practice (Wilson et al., 2018). Analyses that drop exactness show the cost directly: local and inexact maximizers add terms to instantaneous and cumulative regret (Kim & Choi, 2020; Kim et al., 2025). Maximizing Thompson sample paths more accurately improves outer performance (Adebiyi et al., 2025). The maximizer also interacts with the candidate support (Průšek et al., 2026), and the way BoTorch couples its restarts changes its speed (Irie et al., 2025). A comparison of 28 solver variants over 3,958 experiments, all over the full domain, found first-order methods ahead (Grosnit et al., 2021).
+Trust regions change the inner problem in a way that makes one best solver unlikely. In TuRBO the base side of the box starts at 0.8 of the unit cube and can shrink to 2^-7, about 0.008, before a restart. Early boxes are wide relative to the GP lengthscales, so the acquisition can hold several modes. Late boxes sit where the posterior variance is small, so expected improvement (EI) is tiny over much of the box and can underflow to exact zeros (Ament et al., 2023). Gradient search suits one smooth bump. Rank-based population search ignores scale but spends evaluations that an easy box does not need. The best solver may therefore change within a single run. To our knowledge, no study has measured where it does.
+Two facts make the choice cheap to make well. One acquisition value costs a tiny fraction of one evaluation of f, so the acquisition landscape can be probed freely. And multi-start L-BFGS-B already evaluates a few hundred random points to pick its starts (Balandat et al., 2020). Those values describe the landscape the solver is about to face. This paper asks whether that description predicts which solver will maximize the acquisition best, and whether acting on it improves BO.
+Preliminary evidence from GA-BO-TR
+GA-BO-TR runs a GA inside a TuRBO trust region. Its internal assessment covers 48 BBOB problems (24 functions in two dimensions), with the problem as the inferential unit:
+GA-BO-TR compared with
+Wins/losses/ties
+Holm-adjusted p
+A12
+Reading
+No trust region
+40/6/2
+1.09e-6 (sign)
+0.212
+The trust region is decisive
+No diversity term
+29/19/0
+0.290
+0.436
+Diversity adds nothing measurable
+No ELA-γ controller
+29/17/2
+0.208
+0.476
+The controller adds nothing measurable
+Plain qLogEI
+34/12/2
+1.7e-3 (Wilcoxon), 4.9e-3 (sign)
+0.312
+A win whose source is untested
+GA-BO-TR also beats TuRBO-1 (34/14, Holm 1.4e-2) and ties divTuRBO (Perera et al., 2025) at 24/24 and HEBO at 26/22. It runs 3.7 times faster than the qLogEI arm (74.69 s against 277.67 s per BBOB run).
+The ablations explain the trust region but not the solver. The one well-powered win, over qLogEI, has three possible sources:
+• Solver. The GA maximizes the acquisition better inside a contracted box.
+• Prior. The qLogEI arm uses BoTorch's default lengthscale prior, which Hvarfner et al. (2024) show is under-specified as dimension grows.
+• Implementation. Before v0.15.0, BoTorch coupled the L-BFGS-B updates of all restarts, which slows convergence (Irie et al., 2025). The assessment does not record the BoTorch version behind the 277.67 s runs.
+Only the missing arm separates them: the same acquisition, in the same trust region, with only the solver swapped. LIRA starts from that arm and extends it to a portfolio of four solvers.
+Two earlier mechanisms are retired, which narrows the claim. The flatness gate (assessment D1) assumed vanishing gradients, which LogEI already removes (Ament et al., 2023). A general edge for population search in high dimensions is retired too, because BO-Arena finds LogEI with gradient search strong there (Doumont et al., 2026). L-BFGS-B is therefore the default to beat, and LIRA must win only where the data show another solver is better.
+BO-Arena adds a sharper warning. With the dimension-scaled prior and LogEI, neither trust regions nor RAASP candidate sampling improved Vanilla BO on its high-dimensional problems (Doumont et al., 2026). Whether the inner solver matters at all is therefore an open question, and the protocol answers it first. Gate G1 tests what a perfect router could buy at equal budget. Gate G2 checks that the trust-region harness holds up against Vanilla BO, and LIRA also runs inside Vanilla BO.
+Two protocol facts carry over. At 5 seeds, a per-problem Wilcoxon test never survives Holm over 48 problems (2^-5 × 48 = 1.5), so inference stays at the suite level, now with the function as the unit. A budget of 5 + 45 evaluations never lets a trust region contract far, so the study runs at 20d evaluations, plus 500 at d = 10.
+Novelty and positioning
+To our knowledge, no published work selects the inner solver of trust-region BO from the landscape of the acquisition. The paper claims three novelties, each set against the closest work it goes beyond.
+1.  A new object of landscape analysis. Landscape features (Mersmann et al., 2011) have been computed on the objective and on surrogates, to choose an acquisition function or an infill criterion (Benjamins et al., 2022; Du et al., 2026). LIRA computes them on the function the inner solver actually maximizes: the acquisition restricted to the trust region, at every iteration, with no evaluation of f.
+2.  A new decision. Earlier selectors choose what to maximize. LIRA chooses how to maximize it, among solver classes that use different information: values and gradients, or ranks only. This difference is what lets rank-invariant features predict the choice.
+3.  A new measurement with built-in identification. Inner suboptimality has been bounded in theory (Kim et al., 2025) and compared across solvers over the full domain (Grosnit et al., 2021). This paper measures it inside trust regions against a high-budget reference. A closed-loop virtual best solver then shows what better maximization can buy at equal budget. It then splits the gap of gradient search into numerical and topological parts. The split uses the fact that comparison-based solvers act identically on EI and LogEI wherever computed EI orders points as LogEI does.
+A fair reviewer will ask whether LIRA is landscape-based algorithm selection applied to a new instance family. Four properties of the inner problem make it a different problem. The loop generates the instances, so each choice changes the instances that follow. The features cost no evaluations of f, because the probe is spent anyway. The inner objective is a proxy, so the selector is trained on inner gaps but judged on outer regret, and the two can disagree. And the problem comes with a natural monotone transform, EI to LogEI, which turns the shortcut risk of Tanaka et al. (2026) into an identification tool. Dynamic algorithm selection with warm starts exists for black-box optimization (Kostovska et al., 2022; Guo et al., 2024), and LIRA borrows its warm start from that line.
+The claims are deliberately narrow. The paper proposes no new acquisition function, no new trust-region rule and no new regret rate. The table sets each close work against what it leaves open.
+Work
+What it establishes
+What it leaves open
+DB-SAEA (Du et al., AAAI 2026)
+A Dueling-DQN policy reads learned ELA features of the true and surrogate (TabPFN) populations. Each step it either regenerates candidates or picks one of five infill criteria.
+Surrogate landscape, not the acquisition inside a trust region. No choice among solver classes, no inner suboptimality. Needs RL training over task sets.
+AdaE-SAEA (Jin et al., SWEVO 2026)
+An RL meta-policy controls the infill criterion and a bagging or boosting surrogate ensemble.
+Same gaps as DB-SAEA.
+Benjamins et al. (NeurIPS 2022 workshop)
+ELA of the initial design chooses the acquisition function, once per problem.
+Per problem, not per iteration. Chooses the acquisition, not its maximizer.
+Kostovska et al. (PPSN 2022); Guo et al. (IEEE TSMC 2024)
+Algorithms are switched within a run and warm-started from the trajectory, chosen from trajectory features or by a deep RL policy.
+Objective landscapes, not BO inner problems. No inner gap, and no loop from the choice to the next instance.
+Grosnit et al. (2021)
+3,958 experiments, 28 optimizer variants, 16 to 120 dimensions. First-order optimizers win. Evolution strategies come close to random search.
+Full domain only. No trust region, no selection.
+Wilson et al. (NeurIPS 2018)
+Full maximization of the acquisition is the Bayes decision rule but often hard. Monte Carlo acquisitions suit gradient-based maximization, and greedy batch maximization is justified for a family that includes EI and UCB.
+Full domain, one solver family, no selection.
+Kim & Choi (ECML PKDD 2020); Kim et al. (UAI 2025)
+Regret of GP-UCB and GP-TS with inexact maximizers. Accumulated inaccuracy enters the bound, and random grid search suffices in theory.
+Full domain, UCB and TS only. No measurement inside trust regions.
+Adebiyi et al. (ICLR 2025)
+Better maximization of Thompson sample paths improves outer performance. A GA gives the worst points in low dimensions.
+Thompson sampling only. No trust region, no selection.
+Georgiou et al. (2025)
+A deterministic global maximizer can hurt when the acquisition is exploitative.
+Full domain, four test functions.
+Ament et al. (NeurIPS 2023)
+LogEI removes the vanishing values and gradients of EI.
+Leaves multimodality. No solver comparison inside trust regions.
+FITR (Kiroriwal et al., NeurIPS 2026)
+A Fisher-geometry bound on acquisition gradients, and a Fisher-shaped trust region.
+Changes the region, keeps L-BFGS-B (5 restarts, 256 raw samples).
+Irie et al. (2025); Průšek et al. (NeurIPS 2026)
+Coupled multi-start updates slow BoTorch. The maximizer interacts with the candidate support in a 2×2 factorial.
+Implementation and support effects. No population solver, no features.
+BO-Arena (Doumont et al., 2026); mlr3mbo (Becker et al., Patterns 2026)
+With the dimension-scaled prior and LogEI, neither trust regions nor RAASP sampling improved Vanilla BO on its problems, while candidate choice mattered for TuRBO's Thompson sampling. In mlr3mbo, CMA-ES ranked first on 8 numeric instances.
+Benchmarks without per-iteration selection. mlr3mbo's L-BFGS-B used finite-difference gradients.
+GP-Hedge (Hoffman et al., UAI 2011); LMABO (Ngo et al., 2026)
+Online selection among acquisition functions, by a bandit or an LLM.
+Selects acquisitions, not solvers. GP-Hedge over solvers becomes a baseline here.
+Search record. The search covered arXiv and Google Scholar for 2024 to 2026 preprints, then ScienceDirect, IEEE Xplore and Scopus through the VNU-HCM library. Queries crossed acquisition or infill terms with landscape analysis, solver selection and trust regions. Scopus returned 6 records for acquisition or infill with landscape terms since 2018, and only DB-SAEA is close. A final arXiv check is due just before submission.
+Research questions, hypotheses and contributions
+The paper asks four questions in a fixed order, and each later question is worth asking only if the earlier one passes. Every hypothesis has a threshold set before the runs.
+Question
+Hypothesis
+Decisive test
+Pass threshold
+RQ1 Stake: how far from the acquisition maximum do standard solvers land inside a trust region, and does it matter?
+The gap of L-BFGS-B grows with box size relative to lengthscales and with the number of observations in the box.
+Closed-loop VBS@C (all four solvers at C, best point kept) against L-BFGS-B at C and at 4C, same seeds
+VBS@C beats L-BFGS-B at C over functions (Holm p < 0.05) while L-BFGS-B at 4C does not close the gap, and no single solver is best in every BBOB group
+RQ2 Mechanism: numerical or topological?
+Under EI most of L-BFGS-B's gap is numerical. Under LogEI the residual gap sits on multimodal functions.
+The 2×2 design: solver (GA, L-BFGS-B) by acquisition (EI, LogEI)
+L-BFGS-B's gap falls by at least half from EI to LogEI, and the GA's choices are identical on tie-free problems
+RQ3 Prediction: does the probe know which solver will win?
+Rank-invariant probe features predict the gap difference between GA and L-BFGS-B on unseen functions.
+Leave-one-function-out, transfer to MA-BBOB, and the Rubber Ruler Test
+Signed Spearman ρ ≥ 0.3, and skill beyond a context-only selector within box-size strata
+RQ4 Payoff: does routing pay?
+LIRA beats the single best solver, a memetic hybrid, a budget-split portfolio and GP-Hedge over solvers.
+Closed-loop runs on BBOB, MA-BBOB and four real problems
+Closes at least 30% of the inner gap between the single best and the virtual best solver. Wins the primary Wilcoxon test over functions against the single best. Overhead below 5%
+The contributions are worded to match what the evidence can carry:
+1.  A measurement of inner suboptimality in trust-region BO. Frozen inner problems (GP plus box, saved from real runs) are solved by every solver and by a high-budget reference. The result is an atlas of where each solver falls short, across 24 BBOB functions in three dimensions and four real problems.
+2.  An identification design. Comparison-based solvers make identical choices under any strictly increasing transform of the acquisition. EI and LogEI form such a pair, so one controlled experiment splits numerical failure from multimodality. The split is clean wherever computed EI orders points as LogEI does.
+3.  LIRA, a zero-overhead router. It reuses the start-up probe of multi-start L-BFGS-B and separates scale-dependent from rank-invariant features by what each solver can use. Its first threshold comes from a bound on the expected gap of multi-start, not from tuning.
+4.  Evidence built to survive review. Held-out functions, a second problem generator (MA-BBOB), the Rubber Ruler Test, zero-shot transfer from BBOB to real problems, and baselines that include the corrected priors of Hvarfner et al. and Tang & Paulson.
+The paper will not claim a new regret rate, a global maximum found by the GA, or results beyond noiseless, box-constrained, single-objective problems. Noise is an extension, run only if the four questions pass.
+Theory
+The theory is small, exact and load-bearing: four short results that define what is measured and why the 2×2 design separates two causes. None claims a regret rate, and each is checked by an experiment.
+Inner gap
+At iteration t the GP posterior and the trust region B_t are fixed, and a solver S with budget C returns a point. Its inner gap is the fraction of attainable expected improvement it leaves behind:
+\varepsilon_t^{S} \;=\; 1 - \frac{\mathrm{EI}_t(x_t^{S})}{\max_{x \in B_t} \mathrm{EI}_t(x)} \;=\; 1 - \exp\!\Big(\mathrm{LogEI}_t(x_t^{S}) - \max_{x \in B_t} \mathrm{LogEI}_t(x)\Big)
+The maximum is replaced by the best value any solver finds at 10 times the budget, so measured gaps are lower bounds. The second form is computed in log space and stays finite where EI underflows.
+Why the gap can matter
+For GP-UCB over the full domain, an inexact maximizer adds its value gap to every step of the standard argument (Srinivas et al., 2010; Kim et al., 2025):
+r_t \le 2\beta_t^{1/2}\sigma_{t-1}(x_t) + \eta_t, \qquad R_T \le \sqrt{C_1 T \beta_T \gamma_T} + \sum_{t=1}^{T} \eta_t, \qquad \eta_t = \max_{x \in \mathcal{X}} u_t(x) - u_t(x_t)
+Inside a trust region the bound picks up a localization term, the gap between the best point of B_t and the global optimum, and that term need not vanish. The paper therefore uses the accumulated gap as a measured diagnostic, never as a guarantee.
+Proposition 1: rank invariance
+Call a solver comparison-based (Ollivier et al., 2017) if, for a fixed seed ω, each new query depends only on the earlier queries and on the ranking of their acquisition values. GA with rank selection, CMA-ES with value-based stopping switched off and bounds handled by repair, and Sobol argmax qualify. L-BFGS-B does not.
+x_{k+1} = \Phi_k\big(\omega,\, x_{1:k},\, \pi(\alpha(x_1), \dots, \alpha(x_k))\big), \qquad \pi(g \circ \alpha) = \pi(\alpha) \text{ for every strictly increasing } g
+By induction on k, such a solver makes the same queries and returns the same point on α and on g∘α. In floating point the identity needs the computed values to order the visited points as the exact ones do. Computed EI breaks this in two ways: it underflows to ties, and it can misorder points through cancellation. Each frozen problem therefore records the share of probe pairs whose EI and LogEI orders disagree, so the condition is measured rather than assumed. Bound handling must be value-free as well, which is why GA and CMA-ES repair infeasible points instead of penalizing them.
+Proposition 2: a monotone transform keeps the topology
+For g with g′ > 0, the two acquisitions have the same local maximizers. Their projected gradient flows on the box trace the same paths at different speeds, because projection onto a convex cone is positively homogeneous:
+\nabla (g \circ \alpha)(x) = g'(\alpha(x))\, \nabla \alpha(x), \qquad P_{T(x)}(c\,v) = c\,P_{T(x)}(v) \quad (c > 0)
+So EI and LogEI share their modes and basins of attraction. Any change in L-BFGS-B between them comes from discrete steps, stopping tolerances and underflow, which is what "numerical" means in this paper.
+Corollary: the 2×2 decomposition
+On frozen inner problems with seeds fixed, write Y(S, a) for the gap of solver S (G for GA, L for L-BFGS-B) on acquisition a. Both L-BFGS-B arms start from one set of points chosen by the ranks of the probe values, so only the function being climbed differs. The total gap then decomposes as follows:
+\underbrace{Y(L,\mathrm{EI}) - Y(G,\mathrm{LogEI})}_{\text{total}} = \underbrace{Y(L,\mathrm{EI}) - Y(L,\mathrm{LogEI})}_{\text{numerical}} + \underbrace{Y(L,\mathrm{LogEI}) - Y(G,\mathrm{LogEI})}_{\text{topology and search}}, \qquad Y(G,\mathrm{EI}) = Y(G,\mathrm{LogEI})
+The decomposition is an identity, so its value lies in what its terms mean, and they carry their names under two conditions. First, Proposition 2 makes the basins of EI and LogEI identical for the continuous flow. The first term therefore collects what differs between two discrete runs over the same basins: step sizes, stopping tolerances and underflow. That is the paper's definition of numerical. Second, the GA identity on the right is a negative control, and it holds only where computed EI orders the visited points as LogEI does. Where EI ties or misorders, the GA loses under EI as well. The 2×2 is therefore analyzed as a factorial with an interaction term, stratified by tie share, and the clean split is claimed only in the tie-free stratum. All of this is exact for analytic EI and LogEI at q = 1. Batch qLogEI smooths the maximum, so there it holds only approximately.
+Proposition 3: a threshold with a meaning
+Let v* be the share of B_t that drains into the global maximizer under the local ascent map. Suppose k starts are drawn uniformly and each climbs to the maximizer of its own basin. Then multi-start misses the global basin with probability (1 − v*)^k. A hit leaves no gap and a miss leaves at most the whole gap, so the expected inner gap of multi-start is at most its miss probability. With an accurate v̂*, the routing rule therefore caps the expected gap at δ, which makes δ a gap budget rather than a free knob:
+\mathbb{E}\,\varepsilon_{L} \le \Pr(\text{miss}) = (1 - v^{*})^{k}, \qquad \text{use L-BFGS-B iff } (1 - \hat v^{*})^{k} \le \delta
+Here k is fixed per dimension from the median cost of one L-BFGS-B run on training functions. A 256-point probe merges small basins, which biases v̂* upward and the rule toward L-BFGS-B. A census of 1,000 L-BFGS-B starts per frozen problem measures this bias, and stage A uses v̂* after an isotonic calibration to the census on training functions. Results are reported for δ from 0.01 to 0.2. BoTorch picks starts by Boltzmann weighting rather than uniformly, so the census also measures how far that choice moves the miss rate.
+Proposition 4: when routing beats splitting
+Let ε_k(b) be the gap of solver k at budget b, with every solver seeded by the same probe, and let K̂ be the router's choice among K solvers. The probe both routes and seeds, so the choice and the gaps are dependent, and no independence is assumed. Measured against the virtual best solver at full budget, routing and splitting differ by an exact identity:
+\underbrace{\mathbb{E}\,\varepsilon_{\hat K}(C) - \mathbb{E}\min_{k}\varepsilon_{k}(C/K)}_{\text{routing minus splitting}} = \underbrace{\mathbb{E}\,\varepsilon_{\hat K}(C) - \mathbb{E}\min_{k}\varepsilon_{k}(C)}_{\text{selection regret}} \;-\; \underbrace{\Big(\mathbb{E}\min_{k}\varepsilon_{k}(C/K) - \mathbb{E}\min_{k}\varepsilon_{k}(C)\Big)}_{\text{dilution cost}}
+Routing beats splitting exactly when its selection regret is smaller than the dilution cost of splitting. Both terms are measured on frozen problems with shared probes, so the dependence between routing and seeding sits inside the estimates. Dilution is large where anytime curves are steep. Selection regret is small where the router rarely errs on the problems that separate the solvers. The paper states in advance where each should dominate and then tests it.
+Stretch goal
+A lower bound on the number of local maxima of EI inside B_t, growing with box size relative to lengthscales. Adebiyi et al. prove an exponential count for Thompson sample paths. EI is smoother, so the census may have to carry this claim empirically.
+Method: LIRA
+LIRA adds one step to each TR-BO iteration: probe the acquisition, read its landscape, then route the inner problem to one solver. The trust-region state machine and the acquisition stay as in TuRBO with LogEI. Inside the harness, every arm but one ablation fits the GP with the dimension-scaled lengthscale prior of Hvarfner et al. (2024). A short default lengthscale can make the acquisition more rugged than the data justify.
+Stage A sends boxes that multi-start can solve to L-BFGS-B. Stage B splits the rest among rank-based solvers, and every branch ends in one evaluation of f.
+Problem formulation
+At iteration t, TR-BO holds data D_t, a GP posterior and a box B_t. The inner problem is P_t = (α_t, B_t, C): return a point of B_t with a high acquisition value, using at most C posterior evaluations. A solver s from the portfolio returns x_t^s, and its inner gap ε_t^s is defined in the Theory section. LIRA picks the solver through a policy π that sees only features φ of a probe of α_t:
+s_t = \pi\big(\phi(P_t)\big) \in \mathcal{S} = \{\text{L-BFGS-B},\ \text{GA},\ \text{CMA-ES},\ \text{Sobol argmax}\}, \qquad \pi^{\star} \in \arg\min_{\pi}\ \mathbb{E}_{t}\big[\varepsilon_t^{\,\pi(\phi(P_t))}\big]
+The policy is trained on the inner gap, which is cheap to label and direct, and judged on the outer regret of BO. The two targets can disagree, because exact maximization can hurt when the acquisition is exploitative (Georgiou et al., 2025). The routing-stake arm of the protocol, VBS@C, measures how far they do.
+Algorithm
+Algorithm 1  One iteration of trust-region BO with LIRA
+Input   data D_t; incumbent x⁺ and base side L_t; inner budget C; probe size N_p;
+        start count k; miss target δ; stage-B selector T
+Output  next query x_{t+1}; updated trust-region state
+
+ 1  fit the GP to D_t (dimension-scaled prior);  α_t ← LogEI under its posterior
+ 2  B_t ← box centred at x⁺ with sides L_t·λ_i / (∏_j λ_j)^(1/d), clipped to [0,1]^d
+ 3  P ← N_p scrambled Sobol points in B_t, plus the archive points inside B_t
+ 4  evaluate α_t on P, and its gradient at the 10 best points of P      ▹ N_p + 10 calls
+ 5  φ_A, φ_B ← scale and rank features of (P, α_t(P))                   ▹ feature table
+ 6  v̂* ← calibrated share of P whose nearest-better chain ends at the best point
+ 7  if (1 − v̂*)^k ≤ δ then s ← L-BFGS-B                                 ▹ stage A
+ 8  else s ← T(φ_B), one of GA, CMA-ES, Sobol argmax                      ▹ stage B
+ 9  x_{t+1} ← s(α_t, B_t, budget C − N_p − 10, warm start from P)
+10  y_{t+1} ← f(x_{t+1});  D_{t+1} ← D_t ∪ {(x_{t+1}, y_{t+1})}
+11  update x⁺ and L_t with TuRBO's success and failure counters; restart if L_t < L_min
+Three lines carry the method. Lines 3 and 4 are the probe. It is the set of raw samples that multi-start L-BFGS-B evaluates anyway (default N_p = 256, studied from 64 to 512), and EI comes from the same posterior pass. When another solver is chosen, the probe seeds it, so no evaluation is wasted. Line 7 needs no selector training. Its k is the number of starts the remaining budget allows, set from the median cost of one L-BFGS-B run on training functions. Its δ = 0.05 caps the expected gap (Proposition 3), and v̂* is calibrated once against a start census on training functions. Line 8 sees rank-invariant features only, for the reason given under Probe features.
+Solver portfolio
+Solver
+Uses
+Invariant to
+Setting
+Warm start from the probe
+L-BFGS-B, multi-start
+Values and autodiff gradients
+Nothing beyond positive scaling
+Decoupled updates (BoTorch 0.15 or later). 10 starts, more restarts until the budget is spent
+Starts drawn from the probe by Boltzmann weighting
+GA
+Ranks
+Strictly increasing transforms
+GA-BO-TR's operators: SBX and polynomial mutation (both η = 20), rank selection, repair into B_t, no diversity term
+Initial population from the best probe and archive points
+CMA-ES
+Ranks
+Strictly increasing transforms and rotations (Hansen, 2016)
+IPOP restarts until the budget is spent. Value-based stopping off and bounds handled by repair, so every decision depends on ranks only. Step size from the box width
+Mean at the best probe point
+Sobol argmax
+Ranks
+Strictly increasing transforms
+Fresh scrambled Sobol candidates in B_t
+The probe joins the candidate pool
+Every arm gets the same C posterior evaluations per iteration (C = 2,000, as in GA-BO-TR), except the two stake arms, which spend 4C. A value-and-gradient call counts as one evaluation because the posterior solve dominates its cost. Wall-clock time is reported separately, and a time-matched rerun checks that the conclusions do not depend on this accounting.
+Two more comparison-based solvers, differential evolution and particle swarm optimization, run in the frozen-problem atlas only. They join the router only if they win on inner problems where none of the four does. This answers the question of why these four, at almost no cost.
+Probe features
+Tanaka et al. (2026) show that a selector can learn shortcuts from information its algorithms ignore: the R² of an all-features model fell from 0.85 to 0.23 under monotone transforms. LIRA follows their principle literally. Stage B chooses among rank-based solvers, so it sees rank-invariant features only. Stage A involves L-BFGS-B, which does use scale, so scale features are allowed there.
+Feature
+What it measures
+Rank-invariant
+Stage
+Tie share
+Share of probe points where EI underflows to exactly 0
+No
+A
+Gradient-norm quantiles
+LogEI gradient size at the 10 best probe points
+No
+A
+Quadratic-fit R² of LogEI
+How close the box is to one smooth bump
+No
+A
+Basin share v̂*
+Share of probe points whose nearest-better chain ends at the best point
+Yes
+A and B
+Mode count
+Number of nearest-better chain ends among the top quartile
+Yes
+A and B
+Nearest-better ratios
+Distance structure of the nearest-better graph (nbc set)
+Yes
+B
+Top-quantile dispersion
+Spread of the best 10% of probe points relative to all
+Yes
+B
+Rank information content
+Ruggedness along a random walk, computed on ranks
+Yes
+B
+Rank distance correlation
+Spearman correlation between value rank and distance to the best point
+Yes
+B
+Context
+Box side over lengthscales, archive points in B_t, d, iteration share
+Yes
+Ablation only
+Context features never enter the main selector. A context-only selector is reported as an ablation, because a gap closed by context alone would mean LIRA learned the schedule, not the landscape.
+Selectors
+Stage A defaults to the derived rule with δ = 0.05, and a learned stage A (gradient-boosted trees on the gap difference) is reported beside it. Stage B is a random forest that predicts each solver's gap and picks the smallest. Both are trained on frozen inner problems from training functions only, with labels averaged over 5 solver seeds. The forest is then distilled into a depth-2 tree with fixed thresholds. If the tree keeps at least 90% of the forest's closed gap on held-out functions, it becomes the recommended default, because users can then run LIRA without training anything.
+The probe and features cost O(N_p² d) arithmetic and 10 gradient calls, and they replace evaluations the solvers would spend anyway. Overhead is reported as a share of iteration time.
+Experimental protocol
+The protocol reuses GA-BO-TR's harness and statistics, adds frozen inner problems, and closes the three exposures the assessment found: the short budget, the default priors and the unrecorded BoTorch version.
+Problems
+Suite
+Problems
+Budget
+Runs per problem and arm
+Role
+BBOB, 24 noiseless functions
+72 (d = 5, 10, 20)
+20d; also 500 at d = 10 for the primary arms
+15 (3 instances × 5 seeds)
+Main suite, training and leave-one-function-out tests
+Lunar Lander
+1 (d = 12)
+500
+10
+Zero-shot real problem (TuRBO paper)
+Robot pushing
+1 (d = 14)
+500
+10
+Zero-shot real problem (Wang et al., 2018)
+Rover trajectory
+1 (d = 60)
+1,000
+10
+Zero-shot real problem (Wang et al., 2018)
+LassoBench
+1 (d = 60)
+1,000
+10
+Zero-shot; GA-BO-TR's known d = 60 loss (Šehić et al., 2022)
+MA-BBOB (Vermetten et al., 2025)
+48 (24 instances each at d = 10 and 20)
+20d
+10 (10 seeds)
+Out-of-distribution test of the selector, never in training
+Frozen inner problems
+about 2,400 snapshots in two rounds
+Inner budget C = 2,000
+5 seeds per solver
+Inner gap, 2×2 design, census, selector labels
+Snapshots save the GP and the box from runs of all four solvers, 3 seeds per problem. They are sampled evenly across strata of box side relative to lengthscales, rather than at log-spaced iterations that oversample large early boxes. A second round adds snapshots from runs of a first LIRA, so the selector also learns the states it visits itself.
+Arms
+Arm
+What it tests
+L-BFGS-B, GA, CMA-ES, Sobol argmax (same trust region, LogEI, equal budget)
+The single solvers. The single best solver (SBS) is the best of these, the memetic hybrid and the budget split on training functions
+LIRA (derived stage A, learned stage B)
+The method
+LIRA variants: the depth-2 tree in closed loop. Learned stage A, context-only, all-ELA features and no probe reuse on frozen problems
+Ablations; the all-ELA variant should fail the Rubber Ruler Test
+Budget split (the shared probe, then C/4 to each solver, best point kept)
+The portfolio without selection
+Memetic hybrid (GA for 3C/4, then L-BFGS-B from its 3 best points for C/4)
+A fixed hybrid of the two classes. Routing must beat it to be worth its machinery
+Hedge over solvers (EXP3 of Auer et al., 2002, no features)
+Online selection without landscape information
+Per-run selector (one solver per run, chosen from the first probe)
+Whether switching solvers within a run matters
+Default lengthscale prior, for LIRA and L-BFGS-B
+Whether routing gains come from ruggedness that a short default lengthscale manufactures
+Routing stake: VBS@C (all four solvers at C, best point kept) and L-BFGS-B at 4C
+What a perfect router can buy at budget C, with a compute-matched check. Decides G1 at d = 10
+L-BFGS-B with coupled updates (BoTorch before 0.15)
+Size of the implementation effect behind the old 34/12 result
+TuRBO-1, GA-BO-TR as published, HEBO (torch GP pinned)
+Outer baselines from the assessment
+Vanilla BO with the dimension-scaled prior and LogEI (Hvarfner et al., 2024)
+Corrected global baseline
+Vanilla BO with the dimension-scaled prior, plus LIRA
+Generality: routing over the full domain, where Grosnit et al. found first-order methods ahead
+AdaScale-TuRBO (Tang & Paulson, 2026); Iso-BO (Tang et al., 2026)
+Corrected trust-region and isotropic baselines
+CMA-ES and random search on f directly
+Non-BO references
+Where BO-Arena ships a canonical implementation of a baseline, that implementation is used and its version is reported. The L-BFGS-B arm is the trust-region variant of Vanilla BO that BO-Arena tested, which ties the two studies together.
+Metrics
+• Inner: gap ε (Theory), success rate (ε < 0.01), anytime curves at C/4, C/2 and C, and seconds per iteration.
+• Outer: final log10 simple regret, the COCO runtime ECDF over 51 targets (Hansen et al., 2021), and area under the log-regret curve.
+• Selector: share of the SBS-to-VBS inner gap closed, signed Spearman ρ between predicted and measured gap differences, skill within box-size strata, and prediction change under the Rubber Ruler Test.
+Statistics
+• The function is the unit. Each BBOB function contributes one score: the mean over its dimensions and instances of the A12 effect size (Vargha & Delaney, 2000) against the comparator, computed over run pairs. Each MA-BBOB instance is a unit of its own. Tables also report wins, losses and ties under a stated tie tolerance.
+• Three primary comparisons are fixed in advance: the routing stake (VBS@C against L-BFGS-B at C), LIRA against the SBS, and LIRA against L-BFGS-B at C. Each uses the two-sided Wilcoxon signed-rank test on per-function A12 minus 0.5, Holm-adjusted within this family (Holm, 1979), with the sign test reported beside it.
+• A secondary family, Holm-adjusted on its own, holds LIRA against the memetic hybrid, the budget split, Hedge and the per-run selector.
+• Power is set before the closed-loop runs. With three primary tests, Holm's first step needs p below 0.0167, so a sign test over 24 functions would need 19 wins. The frozen-problem pilot estimates per-function effects, and power is computed from it by resampling functions.
+• BBOB groups (f1-5, f6-9, f10-14, f15-19, f20-24) are reported separately. The only subgroup test is multimodal (f15-24) against the rest.
+• Leave-one-function-out uses 24 folds, each holding out one function in all dimensions and instances. MA-BBOB instances and real problems never enter training.
+Compute and reproducibility
+The estimate assumes a conservative 4 s per BO iteration on one core at up to 400 observations. GA-BO-TR measured 1.7 s per iteration for its GA arm and 6.2 s for coupled qLogEI at up to 50 observations. G0 re-measures every arm in week 1. Real problems, with up to 1,000 observations, take about 2 hours per run. The three primary arms are LIRA, the SBS and default L-BFGS-B.
+Block
+Runs
+Core-hours
+BBOB, 72 problems, seven solver-level arms (LIRA, the four solvers, memetic, split)
+7,560
+about 2,000
+BBOB at d = 10, fifteen more arms (two stake arms, Hedge, coupled L-BFGS-B, per-run selector, two default-prior arms, depth-2 tree, LIRA in Vanilla BO, six outer BO baselines)
+5,400
+about 1,400
+BBOB at d = 10 with 500 evaluations, three primary arms, 10 seeds
+720
+about 500
+MA-BBOB, three primary arms, 10 seeds
+1,440
+about 480
+Real problems, eight arms, 10 seeds
+320
+about 640
+Frozen-problem studies, about 2,400 snapshots in two rounds
+none
+about 150
+Total
+15,440
+about 5,200
+That is about 14 days on a 16-core workstation, or 7 on a 32-core server. The gates need only a slice. The first-round snapshot runs (72 problems × 3 seeds × 4 solvers), their frozen-problem studies and the G1 stake runs take about 600 core-hours. Compute therefore does not delay G1 to G3.
+The paper reports every version, seed and budget needed to rerun the study. Three known defects are fixed first: the numpy pin that conflicts with hebo 0.3.6 and pflacco 1.2.2 (Prager & Trautmann, 2024), the disabled LassoBench flag, and the unexplained CMA-ES shift on Rosenbrock-4D.
+Gates, timeline and fallback
+The first four gates take five weeks and decide whether LIRA is built at all. A failed G1 or G3 turns the same data into a characterization paper, so no week of work is wasted.
+Gate
+Week
+Pass rule
+If it fails
+G0 Audit
+1
+The BoTorch version behind the 277.67 s runs is found, qLogEI is rerun with decoupled L-BFGS-B, and the measured time per iteration of every arm re-prices the compute plan
+Nothing stops. The old 34/12 result is reported with its cause
+G1 Stake
+3
+At d = 10 with the dimension-scaled prior, closed-loop VBS@C beats L-BFGS-B at C over 24 functions (Holm p < 0.05, power set from the pilot), L-BFGS-B at 4C does not close the gap, and no single solver is best in every BBOB group on frozen problems
+Characterization paper for TELO or JGO. LIRA is not built
+G2 Setting
+4
+The G1 result holds under the AdaScale prior, and the trust-region harness is not worse than Vanilla BO with the dimension-scaled prior
+If trust regions lose, LIRA moves to Vanilla BO as its main setting, and the claims narrow
+G3 Signal
+5
+Signed Spearman ρ ≥ 0.3 between predicted and measured gap differences under leave-one-function-out, with skill beyond the context-only selector within box-size strata
+Characterization paper led by the 2×2 decomposition, for JGO
+G4 Payoff
+10
+LIRA closes at least 30% of the SBS-to-VBS inner gap, wins the primary test against the SBS, and keeps overhead below 5%
+Atlas-and-decomposition paper for TELO, with LIRA as a reported negative
+Anticipated reviewer objections
+Each likely objection already has an experiment or a result behind its answer, so the reply letter cites data, not promises.
+Objection
+Answer
+Evidence in the paper
+"DB-SAEA already does landscape-aware control."
+Its surrogate-space features read the predicted mean and uncertainty that feed infill criteria, so it comes close. It does not analyze the acquisition inside a trust region, choose a solver class, or measure inner suboptimality.
+Related-work comparison table; DB-SAEA read in full (arXiv 2511.15551)
+"Kim et al. show a random grid suffices, so the solver is irrelevant."
+Their result concerns rates under conditions on accumulated inaccuracy. Finite budgets decide practice, so the paper measures the stake, and a Sobol grid is one of the four solvers.
+RQ1 stake test; Sobol argmax arm
+"Exact maximization can hurt (Georgiou et al.)."
+Agreed, which is why VBS@C is judged on outer regret rather than assumed to help. If it loses, LIRA stops at G1.
+RQ1
+"GA-BO-TR's win was an artifact of coupled L-BFGS-B or default priors."
+Possibly. Both L-BFGS-B variants run, and the harness uses the dimension-scaled prior, with the default prior as an ablation. Gates G0 and G2 settle this before any method claim.
+Arms table; gates
+"LogEI already fixes flat landscapes."
+LogEI keeps the modes of EI (Proposition 2), so it fixes numerics and leaves multimodality. Where nothing is left, LIRA routes to L-BFGS-B and costs nothing.
+RQ2, the 2×2 decomposition
+"The selector learns shortcuts."
+Rank-only features pass the Rubber Ruler Test by construction, so the live risk is context leaking through them. The paper shows skill within box-size strata, against a context-only selector and against a once-per-run selector.
+RQ3
+"256-point ELA features are noisy (Renau et al., 2020)."
+The probe size is swept from 64 to 512, and feature stability is reported as an intraclass correlation across probe seeds.
+Ablation table
+"Equal evaluation budgets favor one class."
+Evaluation-matched runs are primary and time-matched runs are a check. Both are reported.
+Compute accounting
+"Why not run every solver and keep the best?"
+That is the budget-split arm, and Proposition 4 predicts where it wins.
+Arms; Proposition 4 test
+"Why not GP-Hedge over solvers?"
+That is the Hedge arm, an EXP3 bandit with no landscape features.
+Arms
+"BBOB is synthetic."
+Four real problems serve as zero-shot tests and never enter training.
+Real-problem table
+"Trust regions add nothing once the prior is fixed (BO-Arena)."
+On BO-Arena's high-dimensional problems they did not. Gate G2 tests the trust-region harness against Vanilla BO on this suite, and LIRA also runs inside Vanilla BO.
+G2; arms table
+"This is standard algorithm selection on a new instance family."
+The loop generates the instances and each choice changes the next ones. The features are free, and the selector is trained on a proxy but judged on regret. The EI and LogEI transform turns the shortcut risk into an identification tool.
+Novelty section; RQ2; RQ4
+"Selectors trained on BBOB do not generalize."
+LIRA is held to the algorithm-selection standard (Kerschke & Trautmann, 2019): leave-one-function-out, a second generator (MA-BBOB) never used in training, and four zero-shot real problems.
+RQ3; problems table
+"A GA followed by L-BFGS-B polishing would do as well."
+That is the memetic arm, and it competes for the single best solver. Routing must beat it at the same budget.
+Arms table; primary comparison against the SBS
+"Many comparisons invite p-hacking."
+Three primary comparisons are fixed in advance, with functions as units and Holm adjustment. Secondary comparisons form their own family, and only one subgroup test is planned.
+Statistics section
+Target venues
+Submit first to Swarm and Evolutionary Computation. It already publishes both halves of this paper: trust-region BO (LABCAT, 2025) and landscape-driven control of surrogate-assisted search (AdaE-SAEA, 2026).
+Journal
+SJR 2025
+Quartile
+Fit
+Use when
+Swarm and Evolutionary Computation
+1.751
+Q1
+Trust-region BO and MetaBBO for SAEAs both appear there; evolutionary inner solvers with empirical depth fit its scope
+Primary target once RQ1 to RQ4 pass
+IEEE Transactions on Evolutionary Computation
+3.045
+Q1
+Highest bar; expects theory beyond the identification results
+Only if the stretch theorem holds and LIRA wins clearly
+Information Sciences
+1.507
+Q1
+Broad method venue
+Second choice
+Applied Soft Computing
+1.456
+Q1
+Broad; values practical gains and runtime
+Third choice
+Expert Systems with Applications
+1.939
+Q1
+Expects applications
+Only with stronger real-problem results
+ACM Transactions on Evolutionary Learning and Optimization
+0.896
+Q1
+Empirical studies of evolutionary and BO methods; published the BBOB comparison of high-dimensional BO (Santoni et al., 2024)
+Fallback characterization paper
+Journal of Global Optimization
+0.808
+Q1
+Published TREGO; values identification and theory
+Fallback if the 2×2 decomposition is the main result
+SJR values and quartiles come from SCImago (2025 edition), checked during the earlier venue scan. Evolutionary Computation (MIT Press) is Q2 at 0.629 and is not a target.
+Paper blueprint
+The paper is built around four results, one per research question, and every number in it comes from a script over the result files.
+Title options
+1.  Opening the Inner Loop: Landscape-Informed Solver Routing for Trust-Region Bayesian Optimization
+2.  Which Solver Should Maximize the Acquisition? Landscape-Aware Inner-Solver Selection in Trust-Region Bayesian Optimization
+3.  Rank Invariance Separates Numerical from Topological Failures of Acquisition Maximization (fallback characterization paper)
+Abstract draft
+Brackets mark numbers that only the experiments can fill.
+Bayesian optimization maximizes an acquisition function at every step, but the solver that performs this inner maximization is rarely treated as a design choice. Inside trust regions it has not been studied. We freeze [N] inner problems from trust-region runs on 72 BBOB problems and measure how far four solvers fall short of the acquisition maximum: multi-start L-BFGS-B, a genetic algorithm, CMA-ES and Sobol search. Two invariance results turn expected improvement and its logarithm into a controlled experiment. Comparison-based solvers make identical choices under both, and both share the same modes, so the gap of gradient search splits into a numerical and a topological part wherever computed EI orders points as LogEI does. [Finding on the split.] We then propose LIRA, which reads rank-invariant and scale features from the probe that multi-start search evaluates anyway and routes each inner problem to one solver. On functions held out from training, LIRA closes [X]% of the gap between the single best and the virtual best solver and adds skill beyond trust-region context. It improves final regret over the single best solver on [W] of 24 functions (Holm-adjusted Wilcoxon p = [p]) and transfers to MA-BBOB and to four real problems not used in training, at [Y]% overhead.
+Figures
+Figure
+Content
+Question
+1
+The LIRA loop: probe, features, two-stage routing, warm-started solver
+Method
+2
+Atlas: inner gap of each solver by BBOB group and by box size relative to lengthscales
+RQ1
+3
+The 2×2 decomposition by tie-share stratum: numerical and topological parts of L-BFGS-B's gap, per BBOB group
+RQ2
+4
+Census check: estimated against measured basin share, and predicted against observed multi-start misses
+RQ2, Proposition 3
+5
+The depth-2 routing tree, and Rubber Ruler results for LIRA against the all-ELA selector
+RQ3
+6
+COCO runtime ECDFs and a per-function A12 plot for the primary comparisons
+RQ4
+7
+Selection regret against dilution cost, per BBOB group
+RQ4, Proposition 4
+Figures follow the group's Nature-style figure specification, and every panel is generated by a script.
+Tables
+Table
+Content
+1
+Novelty comparison with DB-SAEA, AdaE-SAEA, Benjamins et al., Kostovska et al., Grosnit et al. and Kim et al.
+2
+Primary comparisons: wins, losses, ties, Holm-adjusted p and A12
+3
+Real-problem results
+4
+Ablations: feature sets, probe size, derived against learned stage A, probe reuse, default prior
+5
+Runtime and overhead per iteration
+Sections
+Section
+Content
+Pages
+1 Introduction
+The hidden choice, the regime gap, four contributions
+3
+2 Related work
+Acquisition maximization; trust-region BO; landscape analysis and algorithm selection; MetaBBO for surrogate-assisted search
+3
+3 The inner problem
+Inner gap; Propositions 1 to 4, proofs in the appendix
+4
+4 LIRA
+Probe, features, two-stage routing, budget accounting
+3
+5 Experimental design
+Problems, arms, metrics, statistics
+3
+6 Results
+RQ1 to RQ4 in order
+8
+7 Discussion and limitations
+Where routing does not pay; noise, constraints, batches
+2
+8 Conclusion
+One paragraph
+0.5
+The appendix carries the proofs, per-function tables, every setting, and the feature definitions. Reproducibility rests on those tables and equations, and the paper carries no code statement or repository link.
+Before submission the draft goes through the group's finalization pipeline: a number-by-number audit against the result files, then the review panel.
+References
+Each entry was checked against arXiv, Crossref or the publisher's page for this proposal. Holm (1979) comes from the standard record, and so do the conference venues of Hoffman et al., Srinivas et al., Wilson et al. and Eriksson & Poloczek, whose arXiv versions were checked.
+1.  Adebiyi, T. A., Do, B., & Zhang, R. (2025). Optimizing posterior samples for Bayesian optimization via rootfinding. ICLR 2025. arXiv 2410.22322
+2.  Ament, S., Daulton, S., Eriksson, D., et al. (2023). Unexpected improvements to expected improvement for Bayesian optimization. NeurIPS 2023. arXiv 2310.20708
+3.  Auer, P., Cesa-Bianchi, N., Freund, Y., et al. (2002). The nonstochastic multiarmed bandit problem. SIAM Journal on Computing, 32(1), 48-77. doi
+4.  Balandat, M., Karrer, B., Jiang, D. R., et al. (2020). BoTorch: A framework for efficient Monte-Carlo Bayesian optimization. NeurIPS 2020. arXiv 1910.06403
+5.  Becker, M., Schneider, L., Binder, M., et al. (2026). mlr3mbo: Bayesian optimization in R. Patterns, 7(10), 101614. doi
+6.  Benjamins, C., Jankovic, A., Raponi, E., et al. (2022). Towards automated design of Bayesian optimization via exploratory landscape analysis. 6th Workshop on Meta-Learning at NeurIPS 2022. arXiv 2211.09678
+7.  Cowen-Rivers, A. I., Lyu, W., Tutunov, R., et al. HEBO: Pushing the limits of sample-efficient hyperparameter optimisation. Journal of Artificial Intelligence Research (accepted version). arXiv 2012.03826
+8.  Diouane, Y., Picheny, V., Le Riche, R., & Scotto Di Perrotolo, A. (2023). TREGO: A trust-region framework for efficient global optimization. Journal of Global Optimization, 86(1), 1-23. doi
+9.  Diouane, Y., El Hallaoui, I., Kadri, M., & Lamghari, A. (2026). STREGO: A scalable implementation of a trust-region framework for noisy Bayesian optimization. arXiv 2610.14338
+10.  Doumont, C., Christie, T., Moss, H., et al. (2026). BO-Arena: An evolving benchmark for high-dimensional Bayesian optimisation. arXiv 2611.10198
+11.  Du, Y., Yu, H., Xie, X., et al. (2026). Meta-black-box optimization with bi-space landscape analysis and dual-control mechanism for SAEA. Proceedings of the AAAI Conference on Artificial Intelligence, 40(43), 36891-36899. doi, arXiv 2511.15551
+12.  Eriksson, D., Pearce, M., Gardner, J. R., et al. (2019). Scalable global optimization via local Bayesian optimization. NeurIPS 2019, 5497-5508. arXiv 1910.01739
+13.  Eriksson, D., & Poloczek, M. (2021). Scalable constrained Bayesian optimization. AISTATS 2021. arXiv 2002.08526
+14.  Georgiou, A., Jungen, D., Kaven, L., et al. (2025). Deterministic global optimization of the acquisition function in Bayesian optimization: To do or not to do? arXiv 2503.03625
+15.  Grosnit, A., Cowen-Rivers, A. I., Tutunov, R., Griffiths, R.-R., Wang, J., & Bou-Ammar, H. (2021). Are we forgetting about compositional optimisers in Bayesian optimisation? Journal of Machine Learning Research, 22(160), 1-78. JMLR, arXiv 2012.08240
+16.  Guo, H., Ma, Y., Ma, Z., et al. (2024). Deep reinforcement learning for dynamic algorithm selection: A proof-of-principle study on differential evolution. IEEE Transactions on Systems, Man, and Cybernetics: Systems, 54(7), 4247-4259. doi
+17.  Hansen, N. (2016). The CMA evolution strategy: A tutorial. arXiv 1604.00772
+18.  Hansen, N., Auger, A., Ros, R., et al. (2021). COCO: A platform for comparing continuous optimizers in a black-box setting. Optimization Methods and Software, 36(1), 114-144. doi
+19.  Hoffman, M., Brochu, E., & de Freitas, N. (2011). Portfolio allocation for Bayesian optimization. UAI 2011. arXiv 1009.5419
+20.  Holm, S. (1979). A simple sequentially rejective multiple test procedure. Scandinavian Journal of Statistics, 6(2), 65-70.
+21.  Hvarfner, C., Hellsten, E. O., & Nardi, L. (2024). Vanilla Bayesian optimization performs great in high dimensions. ICML 2024, PMLR 235, 20793-20817. arXiv 2402.02229
+22.  Irie, K., Watanabe, S., & Onishi, M. (2025). Batch acquisition function evaluations and decouple optimizer updates for faster Bayesian optimization. AAAI Workshop on AI to Accelerate Science and Engineering. arXiv 2511.13625
+23.  Jin, X., Wang, Y., Liu, H., et al. (2026). Meta-black-box optimization with ensemble surrogate modeling for robustness-accuracy trade-off within SAEA. Swarm and Evolutionary Computation, 106, 102425. doi
+24.  Kerschke, P., & Trautmann, H. (2019). Automated algorithm selection on continuous black-box problems by combining exploratory landscape analysis and machine learning. Evolutionary Computation, 27(1), 99-127. doi
+25.  Kim, H., Liu, C., & Chen, Y. (2025). Bayesian optimization with inexact acquisition: Is random grid search sufficient? UAI 2025. arXiv 2506.11831
+26.  Kim, J., & Choi, S. (2020). On local optimizers of acquisition functions in Bayesian optimization. ECML PKDD 2020. arXiv 1901.08350
+27.  Kiroriwal, S., Pfrommer, J., & Beyerer, J. (2026). Bayesian optimization with Fisher information geometry: Gradient bounds and trust-region methods. NeurIPS 2026. arXiv 2609.31107
+28.  Kostovska, A., Jankovic, A., Vermetten, D., et al. (2022). Per-run algorithm selection with warm-starting using trajectory-based features. Parallel Problem Solving from Nature (PPSN XVII), Lecture Notes in Computer Science, 46-60. doi
+29.  Mersmann, O., Bischl, B., Trautmann, H., et al. (2011). Exploratory landscape analysis. GECCO 2011, 829-836. doi
+30.  Ngo, G., Phan Trong, D., Nguyen, D., et al. (2026). Adaptive acquisition selection for Bayesian optimization with large language models. arXiv 2602.07904
+31.  Ngo, L., Ha, H., Chan, J., Nguyen, V., & Zhang, H. (2024). High-dimensional Bayesian optimization via covariance matrix adaptation strategy. arXiv 2402.03104
+32.  Ollivier, Y., Arnold, L., Auger, A., et al. (2017). Information-geometric optimization algorithms: A unifying picture via invariance principles. Journal of Machine Learning Research, 18(18), 1-65. arXiv 1106.3708
+33.  Perera, K. K., Neumann, F., & Neumann, A. (2025). Trust region-based Bayesian optimisation to discover diverse solutions. arXiv 2511.00750
+34.  Prager, R. P., & Trautmann, H. (2024). Pflacco: Feature-based landscape analysis of continuous and constrained optimization problems in Python. Evolutionary Computation, 32(3), 211-216. doi
+35.  Průšek, M., Novozámský, A., & Šroubek, F. (2026). Match the geometry before the surrogate: Extreme low-budget optimization in high dimensions. NeurIPS 2026. arXiv 2611.10267
+36.  Renau, Q., Doerr, C., Dreo, J., et al. (2020). Exploratory landscape analysis is strongly sensitive to the sampling strategy. PPSN 2020. arXiv 2006.11135
+37.  Santoni, M. L., Raponi, E., De Leone, R., et al. (2024). Comparison of high-dimensional Bayesian optimization algorithms on BBOB. ACM Transactions on Evolutionary Learning and Optimization, 4(3), 1-33. doi
+38.  Šehić, K., Gramfort, A., Salmon, J., & Nardi, L. (2022). LassoBench: A high-dimensional hyperparameter optimization benchmark suite for Lasso. AutoML Conference 2022. arXiv 2111.02790
+39.  Srinivas, N., Krause, A., Kakade, S. M., & Seeger, M. (2010). Gaussian process optimization in the bandit setting: No regret and experimental design. ICML 2010. arXiv 0912.3995
+40.  Tanaka, S., Tanaka, S., & Hatanaka, T. (2026). Shortcut learning in feature-based algorithm selection. arXiv 2611.20440
+41.  Tang, W.-T., & Paulson, J. A. (2026). Rethinking trust region Bayesian optimization in high dimensions. arXiv 2604.22967
+42.  Tang, W.-T., Muthyala, M., & Paulson, J. A. (2026). Isotropic Gaussian processes improve vanilla Bayesian optimization in high dimensions. arXiv 2610.05780
+43.  Vargha, A., & Delaney, H. D. (2000). A critique and improvement of the CL common language effect size statistics of McGraw and Wong. Journal of Educational and Behavioral Statistics, 25(2), 101-132. doi
+44.  Vermetten, D., Ye, F., Bäck, T., & Doerr, C. (2025). MA-BBOB: A problem generator for black-box optimization using affine combinations and shifts. ACM Transactions on Evolutionary Learning and Optimization, 5(1), 1-19. doi
+45.  Visser, E., van Daalen, C. E., & Schoeman, J. C. (2025). LABCAT: Locally adaptive Bayesian optimization using principal-component-aligned trust regions. Swarm and Evolutionary Computation, 97, 101986. doi
+46.  Wang, Z., Gehring, C., Kohli, P., & Jegelka, S. (2018). Batched large-scale Bayesian optimization in high-dimensional spaces. AISTATS 2018. arXiv 1706.01445
+47.  Wilson, J. T., Hutter, F., & Deisenroth, M. P. (2018). Maximizing acquisition functions for Bayesian optimization. NeurIPS 2018. arXiv 1805.10196
+</pasted_content id="0862">
+
+
+
+<pasted_content id="0862">
+# LIRA — End-to-End Implementation Prompt
+
+Act as a senior research engineer and scientific Python developer.
+
+Your task is to **fully implement LIRA from beginning to end**, following the research proposal and using the existing GA-BO-TR codebase as a reference.
+
+## 1. Inspect before coding
+
+First, inspect:
+
+- The complete LIRA research proposal and research documents.
+- The existing GA-BO-TR codebase, as the primary coding-style reference.
+- Existing audits, experimental protocols, project instructions, and reusable implementations.
+
+The LIRA proposal and approved scientific decisions define what to implement. GA-BO-TR is a coding and implementation reference only. Do not blindly inherit its algorithms, assumptions, or known bugs.
+
+## 2. Implementation requirements
+
+Follow the Python coding conventions of GA-BO-TR.
+
+Build a modular, maintainable Python implementation with:
+
+- Clear functions, classes, and interfaces.
+- Reusable modules separated from experiment orchestration.
+- Notebooks for experimentation, analysis, and visualization where appropriate.
+
+Implement **all components required by the LIRA proposal**, including the BO framework, algorithms, landscape analysis, routing mechanisms, benchmarks, experiment runners, and statistical analysis.
+
+Do not stop after creating a skeleton or implementing only the core algorithm. The final codebase must support the complete experimental workflow described in the proposal.
+
+## 3. Scientific correctness
+
+Implement LIRA faithfully according to its mathematical definitions and experimental protocol.
+
+Prioritize:
+
+- Mathematical correctness and numerical stability.
+- Fair comparisons and consistent evaluation budgets.
+- Reproducibility and independent random seeds.
+- Transparent logging and computational-cost accounting.
+- Traceability from research hypotheses to implementation and results.
+
+Never silently change a research definition, invent an unsupported algorithm, or ignore an issue identified in the existing audit.
+
+If a scientific ambiguity genuinely blocks implementation:
+
+1. Explain the issue.
+2. Present possible interpretations and their consequences.
+3. Ask me for a decision only when necessary.
+4. Continue implementing all independent components in the meantime.
+
+Document all assumptions and unresolved decisions.
+
+## 4. Testing and validation
+
+Write tests alongside implementation.
+
+Include:
+
+- Unit tests for mathematical functions, landscape features, optimizers, routing, boundaries, and budget accounting.
+- Integration tests for a complete small BO run and experiment result storage.
+- Scientific validation using analytical toy problems, known identities, invariance tests, and negative controls where applicable.
+- Smoke tests for the complete experimental pipeline.
+
+Run tests, investigate failures, fix implementation bugs, and rerun the relevant tests.
+
+Distinguish software correctness from scientific validity. Do not claim scientific validity merely because software tests pass.
+
+## 5. Documentation
+
+Maintain and update:
+
+- `research_mapping.md`: research requirements mapped to implementation and validation.
+- `scientific_decisions.md`: decisions, rationale, assumptions, and unresolved questions.
+- `implementation_log.md`: implementation progress, tests, and results.
+- `protocol.md`: experimental settings, budgets, metrics, and statistical procedures.
+
+## 6. Execution workflow — complete the project autonomously
+
+Follow this workflow without stopping for approval between stages.
+
+**Stage A — Research and repository audit**
+
+- Inspect the repository and all relevant documents.
+- Understand LIRA's research questions, hypotheses, algorithms, equations, experiments, and evaluation metrics.
+- Identify reusable, adaptable, and rewrite-required GA-BO-TR components.
+- Identify scientific risks and implementation dependencies.
+
+**Stage B — Complete implementation**
+
+- Design the architecture based on the actual proposal.
+- Implement every required component.
+- Integrate all components into a working LIRA framework.
+- Preserve legacy GA-BO-TR files and historical results.
+- Do not leave placeholder implementations or unfinished TODOs for required functionality.
+
+**Stage C — Testing and debugging**
+
+- Create and run unit tests.
+- Run integration and scientific validation tests.
+- Run end-to-end smoke experiments.
+- Fix bugs and verify the complete pipeline.
+- Check reproducibility, budget accounting, and result storage.
+
+**Stage D — Finalization**
+
+- Complete documentation.
+- Verify that the repository is organized and runnable.
+- Provide setup instructions and exact commands to reproduce the tests and experiments.
+- Summarize implemented components, test results, unresolved issues, and remaining work.
+
+## 7. Execution boundaries
+
+- Work autonomously; do not stop after presenting an implementation plan.
+- Do not overwrite or delete legacy GA-BO-TR code or historical results.
+- Do not silently bypass failed tests.
+- Do not fabricate experimental results.
+- Do not launch expensive full-scale benchmark experiments without my explicit approval. Implement and validate the infrastructure using small smoke experiments first.
+
+## Final objective
+
+Deliver a **complete, tested, reproducible, and scientifically defensible LIRA research codebase**, ready for full-scale experiments.
+
+Start by inspecting the repository, then proceed through all stages until implementation and validation are complete. Report blockers only when they genuinely require my decision.
+</pasted_content id="0862">

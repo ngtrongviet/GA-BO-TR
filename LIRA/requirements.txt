@@ -1,0 +1,33 @@
+# Python 3.11.  Pins follow GA-BO-TR/deps.txt, which is the set that satisfies
+# hebo 0.3.6 (numpy<1.25) and pflacco 1.2.2 at the same time.
+--extra-index-url https://download.pytorch.org/whl/cpu
+numpy==1.24.3
+scipy==1.13.1
+pandas==2.0.3
+scikit-learn==1.2.2
+torch==2.6.0+cpu
+gpytorch==1.15.2
+linear_operator==0.6.1
+botorch==0.17.2
+cma==3.2.2
+pymoo==0.6.0
+hebo==0.3.6
+pflacco==1.2.2
+ioh==0.3.18
+jaxtyping
+seaborn
+gymnasium
+box2d
+pygame
+matplotlib
+pytest
+joblib
+nbformat
+nbconvert
+ipykernel
+# LassoBench (d = 60).  sparse-ho and LassoBench go in with --no-deps, see README.md
+celer
+libsvmdata
+hyperopt
+numba
+setuptools<80

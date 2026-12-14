@@ -1,0 +1,102 @@
+# Scientific decisions
+
+Where the proposal is silent or a choice could change a conclusion. **[confirm]** marks choices that need the
+researcher's decision before full-scale runs.
+
+## Findings in the legacy code (GA-BO-TR, untouched)
+
+| ID | Finding | Consequence in LIRA |
+|---|---|---|
+| L-1 | The GA's fitness is min-max scaled per batch (`da_ei`). At gamma = 0 the best of every batch scores 1, so later, better points cannot replace the first winner: 10 of 10 seeds returned the best point of the initial population. | Solvers return the best point ever evaluated and use raw acquisition ranks. |
+| L-2 | Legacy TuRBO is not reproducible across devices. | CPU only, float64, one thread per process. |
+| L-3 | A legacy restart keeps the archive and adds `n_init // 2` points; TuRBO discards the region's data. | TuRBO's restart (S-03). |
+| L-4 | BoTorch stores a Python-float `best_f` as float32. | Own float64 acquisition; tests pass a double tensor. |
+| L-5 | The qLogEI arm (277.67 s per run) used **coupled** L-BFGS-B although BoTorch was 0.17.2. Decoupled updates need SciPy 1.13 to 1.17; the run had 1.10.1 and BoTorch falls back with a debug message only. Check: `docs/reference/par.py`. | SciPy is pinned to 1.13.1. Block `g0` reruns the arm with each implementation forced. |
+| L-6 | CMA-ES on Rosenbrock-4D went from 8.85 to 19.0 because the start changed from the box centre (sigma = span/4) to the best of 5 LHS points (sigma = 0.2). Both medians reproduce (8.84, 18.998). Check: `docs/reference/cma_shift.py`. | A configuration change, not a CMA defect. |
+| L-7 | HEBO's Phase 2 medians equal random search exactly: a silent fallback. | The HEBO adapter raises instead. |
+| L-8 | The LassoBench flag is off although `lassobench.json` exists. | LassoBench runs; pinned commit `cb9702e`. |
+| L-9 | The legacy Wilcoxon tests are one-sided. | Two-sided, as the protocol states. |
+
+## Harness
+
+- **S-01 GP.** Matern-5/2 ARD, signal variance fixed at 1, noise prior Gamma(1.1, 0.05), noise floor 1e-6 (both as in
+  GA-BO-TR). Arms differ in the lengthscale prior only. **[confirm]** the noise prior: the proposal names only the
+  lengthscale prior.
+- **S-02 Success threshold [confirm].** TuRBO counts a success when f drops by more than 1e-3·|best|. On BBOB this
+  depends on the arbitrary offset f_opt (0 to 1000), so it is not shift-invariant. Kept literal (`rel_tol=1e-3`)
+  because the proposal says the state machine stays as in TuRBO. `rel_tol=0` gives strict improvement. On 11
+  functions (d = 5, 3 seeds) the two differed only slightly, on f1 and f2.
+- **S-03 Trust region.** L = 0.8, range 2^-7 to 1.6, success tolerance 3, failure tolerance ceil(max(4, d)). GA-BO-TR
+  used 10 successes; the TuRBO paper and the AdaScale paper say 3. A restart drops the region's data and spends a new
+  design of max(5, d) points from the same outer budget.
+- **S-04 Budget.** One posterior value costs 1, and so does one value-and-gradient. The probe costs N_p; LIRA pays 10
+  more for its gradient calls. Archive points inside the box cost nothing: their posterior follows from the stored
+  factorisation. The cap is hard, so every arm spends exactly C. VBS@C spends N_p + 4(C - N_p).
+- **S-05 Shared randomness.** Design, probe and solver seeds derive from (problem, seed, iteration), never from the
+  arm, so arms in the same state face the same probe.
+
+## Solvers
+
+- **S-06** L-BFGS-B uses SciPy's defaults (also BoTorch's), in unit-cube coordinates, from 10 Boltzmann starts, then
+  the next probe points in the same order until the budget ends. Both 2x2 arms start from the points with the best
+  *LogEI* ranks. "Rank selection" in the GA is GA-BO-TR's size-3 tournament, which reads ranks only. CMA-ES gets
+  ranks instead of values. The population solvers' settings are GA-BO-TR's where it has them.
+
+## Features
+
+- **S-07 Cutting nearest-better chains [confirm].** The proposal defines the basin share through chain ends but not where a
+  chain ends. Uncut, every chain reaches the best point and the share is always 1. LIRA drops edges longer than
+  phi = 1.5 times the mean edge (Preuss' nearest-better clustering, which uses phi = 2).
+  *Evidence* (`studies/cut_rule_pilot.py`: 480 boxes from real runs, 10 functions, d = 5, 10, 20, up to 150
+  evaluations; truth is a census of 1,000 uniform L-BFGS-B starts). Spearman correlation with the census:
+
+  | rule | d = 5 | d = 10 | d = 20 | bias | share is exactly 1 |
+  |---|---|---|---|---|---|
+  | phi = 1.5 (used) | 0.59 | 0.57 | 0.55 | -0.05 | 20% |
+  | phi = 2 (Preuss) | 0.68 | 0.54 | 0.09 | +0.18 | 65% |
+  | 40 nearest neighbours | 0.68 | 0.55 | 0.41 | -0.01 | 24% |
+  | phi = 2 with the 2012 indegree rule | 0.66 | 0.53 | 0.26 | +0.12 | 37% |
+
+  phi = 1.5 ranks first when any one of the ten functions is left out. It was chosen on BBOB functions that are also
+  test folds, so this one constant is not strictly held out. No outer regret was used.
+  *Limits.* After isotonic calibration on the other functions the mean error is 0.25, against 0.29 for a constant:
+  the probe knows little about v*. In low dimension (d = 2) the rule invents modes.
+  *Headroom for stage A.* With the true census share, uniform multi-start at C = 2,000 misses the best basin with
+  probability above 5% in 1%, 11% and 13% of the boxes at d = 5, 10, 20. Boltzmann starts miss less.
+- **S-08** Distances use box coordinates. Scale features and the quadratic fit use the Sobol points; rank features use
+  the Sobol and archive points (P in Algorithm 1). The quadratic fit has no interactions, so it exists at d = 20.
+- **S-09** The five nbc features equal pflacco's, computed on ranks (tested). Information content walks nearest
+  neighbours and uses ranks.
+- **S-10** Derived stage A uses the basin share only, so in practice LIRA's default route is fully rank-invariant.
+  The scale features feed the learned stage A.
+
+## Selectors
+
+- **S-11** k = floor((C - N_p - 10) / median cost of one climb), per dimension on training functions, linear in log d
+  between them and constant outside (d = 60 uses the d = 20 cost, which probably overstates k there).
+- **S-12** SBS: smallest mean inner gap on training functions, each function weighing the same, among the four
+  solvers, memetic and split. Chosen per held-out function.
+- **S-13 EXP3 reward [confirm].** The proposal gives none. Used: 1 - EI(best probe point)/EI(returned point), in [0, 1].
+- **S-15** Non-BBOB problems use the selector trained on all 24 functions. The runner refuses a selector trained on
+  the problem it is asked to solve.
+
+## Problems, arms, statistics
+
+- **S-14** Robot pushing and rover run without simulator noise, because the study is noiseless. Lunar Lander averages
+  50 fixed terrains, also deterministic.
+- **S-16 Real-problem arms [confirm].** The proposal says eight without naming them: the seven solver-level arms and
+  Vanilla BO.
+- **S-17 Added control [confirm].** `vanilla_lbfgsb` (360 runs) is not in the proposal. LIRA in Vanilla BO otherwise
+  has no comparator that shares its GP, probe and budget.
+- **S-18** GA-BO-TR runs from its untouched notebooks. BO-Arena agents are vendored unmodified but run under BoTorch
+  0.17.2, not their pinned 0.18.1 (Python 3.14, which HEBO 0.3.6 does not support). **[confirm]**
+- **S-19** Regrets are floored at 1e-8 (COCO's last target), so solved runs tie. A function ties when
+  |A12 - 0.5| <= 1e-12.
+- **S-20 "4C does not close the gap"** is read as: VBS@C still beats L-BFGS-B at 4C, two-sided p < 0.05.
+  **[confirm]** A weaker reading would only ask that L-BFGS-B at 4C does not significantly beat VBS@C.
+- **S-21 "Not worse than Vanilla BO" (G2)** is read as: not significantly worse. This is absence of evidence, not an
+  equivalence test. **[confirm]**
+- **S-22 "Skill within strata" (G3)**: mean Spearman correlation inside dimension-by-box-size strata, rank model above
+  context model.
+- **S-23** "No probe reuse": the solver pays N_p for the probe, ignores it, and starts from uniform points inside the
+  remaining budget.
