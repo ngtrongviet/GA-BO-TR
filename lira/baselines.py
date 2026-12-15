@@ -3,7 +3,7 @@
 turbo1, vanilla_bo   BO-Arena 1.0.0 agents, unmodified (third_party/bo_arena)
 iso_bo               the same agent machinery with one shared lengthscale and LogEI (Tang et al., 2026)
 qlogei_*             GA-BO-TR's Standard-BO arm with decoupled or coupled L-BFGS-B (gate G0)
-gabotr               GA-BO-TR as published (cosine gamma), executed from the untouched notebooks
+gabotr               GA-BO-TR as published (cosine gamma), executed from its notebooks at commit 218b3f8
 hebo                 HEBO 0.3.6 with its torch GP
 cmaes_f, random      CMA-ES and random search on f itself
 AdaScale-TuRBO is a harness arm (bo.py, adascale_lbfgsb).
@@ -27,7 +27,18 @@ from .bo import initial_design, n_init, run_meta
 from .problems import THIRD_PARTY, Problem
 from .utils import derive_seed
 
-LEGACY_DIR = os.path.join(os.path.dirname(os.path.dirname(THIRD_PARTY)), "GA-BO-TR")
+# The GA-BO-TR notebooks were removed from the working tree; the published method is read from git.
+LEGACY_COMMIT, LEGACY_PATH = "218b3f8", "GA-BO-TR"
+REPO = os.path.dirname(THIRD_PARTY)
+
+
+def legacy_notebook(name: str) -> Dict:
+    import subprocess
+    out = subprocess.run(["git", "show", f"{LEGACY_COMMIT}:{LEGACY_PATH}/{name}"], cwd=REPO, capture_output=True,
+                         text=True, encoding="utf-8")
+    if out.returncode:
+        raise FileNotFoundError(f"GA-BO-TR notebook {name} not found at commit {LEGACY_COMMIT}: {out.stderr.strip()}")
+    return json.loads(out.stdout)
 
 
 # ── BO-Arena agents ─────────────────────────────────────────────────────
@@ -106,8 +117,7 @@ def legacy_namespace() -> Dict:
         constants = {"DTYPE", "GAMMA_POLICIES", "_GP_FIT_FAIL_COUNT", "_PFLACCO_OK"}
         ns["_GP_FIT_FAIL_COUNT"] = 0
         for part in ("GA_BO_TR_Part1.ipynb", "GA_BO_TR_Part2.ipynb"):
-            with open(os.path.join(LEGACY_DIR, part), encoding="utf-8") as fh:
-                cells = json.load(fh)["cells"]
+            cells = legacy_notebook(part)["cells"]
             for cell in cells:
                 src = "".join(cell["source"])
                 if cell["cell_type"] != "code" or src.lstrip().startswith(("%", "#")) and "%run" in src:

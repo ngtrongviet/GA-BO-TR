@@ -7,7 +7,7 @@ Sobol search.
 ## Setup (Python 3.11, CPU)
 
 ```bash
-cd LIRA
+cd GA-BO-TR          # the repository root
 uv venv --python 3.11 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 uv pip install --python .venv/bin/python --no-deps https://github.com/QB3/sparse-ho/archive/master.zip
