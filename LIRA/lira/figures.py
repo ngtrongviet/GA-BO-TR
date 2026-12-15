@@ -111,7 +111,8 @@ def fig2_atlas(scale, out, studies):
     for x in ax:
         x.grid(axis="y")
     ax[0].set_ylim(bottom=0)
-    ax[1].legend(loc="upper left")
+    ax[0].legend(loc="upper left", ncols=4, columnspacing=1, handletextpad=0.2)
+    ax[0].set_ylim(0, 1.18 * max(ax[0].get_ylim()[1], ax[1].get_ylim()[1]))          # room for the legend
     _panel(ax[0], "a", "By function group"); _panel(ax[1], "b", "By box size")
     _save(fig, scale, "fig2_atlas")
 
@@ -129,6 +130,7 @@ def fig3_decomposition(scale, out, studies):
                   label={"numerical": "numerical", "topology": "topology and search"}[p])
         x.set_xticks(range(len(order)), [f"{GROUPS.get(o, o)}\nn = {n[o]}" for o in order])
         x.axhline(0, color=MUTED, lw=0.6); x.grid(axis="y")
+        x.set_xlim(-0.6, max(len(order), 3) - 0.4)           # few categories must not stretch the bars
     ax[0].set_ylabel("part of L-BFGS-B's inner gap\nrelative to the GA")
     ax[1].legend()
     _panel(ax[0], "a", "By tie share under EI"); _panel(ax[1], "b", "By function group")
@@ -175,14 +177,16 @@ def fig5_tree(scale, out, studies):
             keep = NAME[B.solvers[int(np.argmin(v))]] if len(v) == len(B.solvers) else t.get_text()
         t.set_text(keep.replace("_", " "))
     maps = list(dict.fromkeys(r["map"]))
-    for j, (k, lab, c) in enumerate((("lira_changed", "LIRA", INK), ("all_ela_changed", "all-ELA selector", "#f47230"))):
-        v = r.groupby("map")[k].mean().reindex(maps)
+    for j, (k, lab, c) in enumerate((("lira", "LIRA, stage B", INK), ("all_ela", "all-ELA selector", "#f47230"))):
+        v = r.groupby("map")[k + "_shift"].mean().reindex(maps)
         ax[1].bar(np.arange(len(maps)) + (j - 0.5) * 0.24, v, 0.22, color=c, label=lab)
         for i, q in enumerate(v):
-            ax[1].text(i + (j - 0.5) * 0.24, q, f" {q:.0%}", ha="center", va="bottom", fontsize=6, color=MUTED)
+            ax[1].text(i + (j - 0.5) * 0.24, q, "0" if q == 0 else f"{q:.2g}", ha="center", va="bottom", fontsize=6,
+                       color=MUTED)
     ax[1].set_xticks(range(len(maps)), maps)
-    ax[1].set(ylabel="share of decisions changed", xlabel="increasing map applied to LogEI", ylim=(0, 1.15))
-    ax[1].legend(loc="upper left", bbox_to_anchor=(0, 1.0))
+    ax[1].set(ylabel="largest change in a predicted gap (mean)", xlabel="increasing map applied to LogEI")
+    ax[1].margins(y=0.35)
+    ax[1].legend(loc="upper left")
     _panel(ax[0], "a", "Distilled stage-B rule (left branch: condition holds)"); _panel(ax[1], "b", "Rubber Ruler Test")
     _save(fig, scale, "fig5_tree")
 
@@ -218,7 +222,7 @@ def fig7_split(scale, out, studies):
     fig, ax = plt.subplots(figsize=(WIDTH * 0.45, 2.5))
     hi = max(t.selection_regret.max(), t.dilution_cost.max(), 1e-6) * 1.2
     ax.plot([0, hi], [0, hi], color=MUTED, lw=1.1, ls=(0, (6, 4)))
-    ax.text(hi * 0.97, hi * 0.06, "routing better", ha="right", color=MUTED, fontsize=6)
+    ax.text(hi * 0.97, hi * 0.22, "routing better", ha="right", color=MUTED, fontsize=6)
     ax.text(hi * 0.03, hi * 0.94, "splitting better", color=MUTED, fontsize=6)
     ax.scatter(t.dilution_cost, t.selection_regret, s=28, color=COLOR["lbfgsb"], edgecolor="white", lw=1, zorder=3)
     used = []

@@ -82,10 +82,10 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setitem(ex.STUDY, "smoke", dict(n_snapshots=24, budget=200, n_probe=32, n_seeds=2, ref_factor=2,
                                                 n_census=20, probe_sizes=(32, 64)))
     monkeypatch.setitem(ex.INNER, "smoke", dict(inner_budget=200, n_probe=32))
-    assert ex.stage_run("smoke", "snapshots", 1) == []
+    assert ex.stage_run("smoke", "snapshots", 0) == []
     ex.stage_freeze("smoke")
-    assert ex.stage_study("smoke", 1) == [] and ex.stage_train("smoke", 1) == []
-    assert ex.stage_run("smoke", "main", 1) == [] and ex.stage_run("smoke", "stake", 1) == []
+    assert ex.stage_study("smoke", 0) == [] and ex.stage_train("smoke", 0) == []
+    assert ex.stage_run("smoke", "main", 0) == [] and ex.stage_run("smoke", "stake", 0) == []
     ex.stage_timing("smoke")
     missing = {p["task"] for p in analysis.analyse("smoke")}
     assert not missing & {"selectors", "signal", "decomposition", "routing_vs_splitting", "rubber_ruler", "primary",
@@ -104,3 +104,23 @@ def test_failed_tasks_are_reported(tmp_path, monkeypatch):
     f = ex.parallel(ex._run_task, [dict(scale="smoke", problem="bbob:f=1,i=1,d=2", arm="no_such_arm", seed=0, budget=8,
                                         file=str(tmp_path / "x.npz"))], 1, "t")
     assert len(f) == 1 and "KeyError" in f[0]["error"]
+
+
+def _die_or_work(task):
+    """Module level, so spawned workers can import it."""
+    import os
+    import signal
+    from pathlib import Path
+    name, folder = task
+    if name == "killer":
+        os.kill(os.getpid(), signal.SIGKILL)                  # what the kernel does when memory runs out
+    if name == "once" and not (Path(folder) / "died").exists():
+        (Path(folder) / "died").touch(); os.kill(os.getpid(), signal.SIGKILL)
+    (Path(folder) / name).touch()
+
+
+def test_killed_workers_are_retried_then_reported(tmp_path):
+    tasks = [(n, str(tmp_path)) for n in ("once", "a", "b", "killer", "c")]   # order fixes who dies first
+    fails = ex.parallel(_die_or_work, tasks, 2, "t")
+    assert len(fails) == 1 and "killer" in fails[0]["task"] and "killed" in fails[0]["error"]
+    assert all((tmp_path / n).exists() for n in ("a", "b", "c", "once"))

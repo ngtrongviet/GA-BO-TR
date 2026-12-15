@@ -1,23 +1,60 @@
 # Implementation log
 
-## Status, 2026-12-15
+## Status, 2026-12-15 (end of day)
 
 Nothing is committed. Legacy `GA-BO-TR/` is untouched. No full-scale experiment was started.
 
 | Part | State |
 |---|---|
-| Code (`lira/`) | complete |
-| Tests | gp/acquisition, solvers, features/selectors, stats, bo, frozen/pipeline pass in separate runs; one run of the whole suite is still due |
-| Smoke pipeline | rerun from scratch with the current code, in progress (`results/smoke.log`) |
-| Docs, README, notebook | written; the notebook has not been executed |
+| Code (`lira/`), docs, README, notebook | complete |
+| Tests | **133 passed**, one run of the whole suite (`pytest`, 100 s) |
+| Smoke pipeline | every stage and block from scratch, no failures; snapshot round 2 also run; notebook executes |
+| Pricing (G0) | `run --scale pricing` done, no failures; `price` output in `results/price_full.txt` |
+
+### Smoke findings (software checks, not results: d = 5, 6 functions, C = 600, 2 seeds)
+- Budget accounting holds everywhere (`evals_per_it`: 600, 2,400 for 4C, 2,016 for VBS).
+- Rubber Ruler: LIRA's predictions changed by exactly 0 under every increasing map. The all-ELA selector's predicted
+  gaps moved by 0.04 to 0.12 on average.
+- 2x2 design: the GA made identical choices under EI and LogEI on all 48 tie-free problems (the negative control
+  holds). L-BFGS-B's mean gap was 0.04 under EI and about 2e-10 under LogEI.
+- L-BFGS-B was the best solver on every frozen problem, so the SBS-to-VBS room was 4e-13. LIRA then always routes to
+  L-BFGS-B and G1 and G4 fail, as they should. Whether this holds at d = 10 and 20 is exactly what G1 tests.
+- LIRA's "3 wins, 0 losses" against L-BFGS-B came from chaotic trajectories, not from routing (S-19).
+  `primary.csv` now shows how often LIRA left L-BFGS-B.
+- Estimated miss rate (1-v)^k matched observed uniform misses at k = 1, 2, 5, 10 (Figure 4b).
+
+### Price of the full plan (G0)
+One run per arm and dimension at full settings on f15, measured under 8-worker load on this laptop:
+
+| block | core-hours |
+|---|---|
+| g0 | 23 |
+| g2 (about 45% duplicates runs of main and d10) | 145 |
+| main | 246 |
+| d10 | 369 |
+| controls | 15 |
+| reference | under 1 |
+| long (scaled by evaluations squared) | 187 |
+| mabbob | 86 |
+| real (2 h per run, assumed) | 640 |
+
+Snapshots (26 h) and stake (89 h) are contained in other blocks. The frozen studies at full settings took 14 to 16 s
+per problem (d = 5, 10, 20), so about 10 to 30 core-hours for 2,400. **Total about 1,700 core-hours, against 5,200 in
+the proposal.** That is about 9 days with 8 workers here, and 38% of it is the assumed real-problem block. The G1
+slice (snapshots, studies, stake) is about 130 core-hours, about 16 h with 8 workers.
+Seconds per run at d = 10: Sobol 42, GA 48, L-BFGS-B 150, LIRA 150, VBS 212, qLogEI decoupled 149, qLogEI coupled
+274, TuRBO-1 493, Vanilla BO 506, L-BFGS-B at 4C 531, HEBO 591.
 
 ### Next
-1. Check the smoke results: `gates.json`, every table, every figure. Execute the notebook.
-2. `run --scale pricing`, then `price` (G0: cost of the full plan).
-3. Exercise snapshot round 2 (`freeze --round 2`).
-4. One run of the whole test suite.
+1. The researcher confirms the **[confirm]** items in `scientific_decisions.md`.
+2. With approval: G0 (`run --scale full --block g0 --confirm-full`), then the G1 slice (`docs/protocol.md`).
 
 ## Fixed on 2026-12-15
+- **Runner hang.** Running out of memory killed workers (TuRBO-1 holds about 1.5 GB for its 5,000 joint
+  candidates), and `multiprocessing.Pool` then waited forever. The runner now detects killed workers, retries their
+  tasks with half the workers, records a task as failed after its second kill with one worker, and runs TuRBO-1 with
+  as many workers as free memory allows (tested by killing workers on purpose).
+- **Time matching** now includes memetic and split.
 - **Basin share.** The chain-cutting constant went from 2 to 1.5 after a pilot on 480 boxes (S-07). The old value
   carried almost no information at d = 20.
 - **nbc features.** The best point got the largest nearest-better distance; pflacco uses its nearest-neighbour

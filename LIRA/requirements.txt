@@ -22,6 +22,7 @@ pygame
 matplotlib
 pytest
 joblib
+psutil
 nbformat
 nbconvert
 ipykernel

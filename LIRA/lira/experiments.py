@@ -19,6 +19,8 @@ import os
 import sys
 import time
 import traceback
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from multiprocessing import get_context
 from typing import Dict, List
 
@@ -33,6 +35,7 @@ D10_ARMS = ["vbs", "lbfgsb_4c", "hedge", "lbfgsb_coupled", "per_run", "lira_gamm
             "vanilla_lira", "turbo1", "gabotr", "hebo", "vanilla_bo", "adascale_lbfgsb", "iso_bo"]
 G0_ARMS = ["gabotr", "qlogei_decoupled", "qlogei_coupled"]
 EXTRA_D10 = D10_ARMS + ["adascale_vbs", "adascale_lbfgsb_4c", "vanilla_lbfgsb", "cmaes_f", "random"]
+HEAVY_ARMS, HEAVY_GB = ("turbo1",), 2.0         # 5,000 joint Thompson candidates: about 1.5 GB per process
 PRIMARY = ["lira", "sbs", "lbfgsb"]              # 'sbs' is resolved after training
 
 
@@ -147,23 +150,56 @@ def environment() -> Dict:
 
 
 def parallel(fn, tasks: List, workers: int, label: str) -> List[Dict]:
-    """Run tasks over processes.  Failures are returned and written down, never dropped."""
-    failures, t0 = [], time.time()
+    """Run tasks over processes.  Failures are returned and written down, never dropped.
+
+    A worker killed from outside (usually out of memory) breaks the pool.  Finished work is
+    kept, and the rest is retried with half the workers.  A task that twice kills a pool
+    of one is recorded as a failure and the others go on.  (multiprocessing.Pool would wait forever.)
+    """
+    failures, t0, left, done, struck = [], time.time(), list(tasks), 0, set()
     if not tasks:
         print(f"[{label}] nothing to do"); return failures
-    print(f"[{label}] {len(tasks)} tasks on {workers} workers")
-    if workers <= 1:
-        it, pool = map(fn, tasks), None
-    else:
-        pool = get_context("spawn").Pool(workers, maxtasksperchild=20)
-        it = pool.imap_unordered(fn, tasks, chunksize=1)
-    for i, err in enumerate(it, 1):
+    print(f"[{label}] {len(tasks)} tasks on {workers} workers", flush=True)
+
+    def finish(err):
+        nonlocal done
+        done += 1
         if err:
             failures.append(err); print(f"  FAILED {err['task']}: {err['error']}", flush=True)
-        if i % max(1, len(tasks) // 20) == 0 or i == len(tasks):
-            print(f"  {i}/{len(tasks)}  {time.time() - t0:.0f}s", flush=True)
-    if pool:
-        pool.close(); pool.join()
+        if done % max(1, len(tasks) // 20) == 0 or done == len(tasks):
+            print(f"  {done}/{len(tasks)}  {time.time() - t0:.0f}s", flush=True)
+
+    if workers <= 1 and len(tasks) == 1 or workers == 0:      # in this process: for tests and debugging
+        for t in tasks:
+            finish(fn(t))
+        return failures
+    while left:
+        finished, broken = set(), False
+        with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
+            jobs = {}
+            for i, t in enumerate(left):
+                try:
+                    jobs[pool.submit(fn, t)] = i
+                except BrokenProcessPool:                     # died while tasks were being handed out
+                    broken = True
+                    break
+            for job in as_completed(jobs):                    # results that arrived before a crash count
+                try:
+                    err = job.result()
+                except BrokenProcessPool:
+                    broken = True
+                    continue
+                finished.add(jobs[job]); finish(err)
+        if broken:
+            if workers == 1:                                  # one worker runs tasks in order
+                first = min(set(range(len(left))) - finished)
+                if id(left[first]) in struck:
+                    finish({"task": str(left[first]), "error": "worker killed twice, probably out of memory"})
+                    finished.add(first)
+                struck.add(id(left[first]))
+            workers = max(1, workers // 2)
+            print(f"  a worker was killed; {len(left) - len(finished)} tasks left, now {workers} workers", flush=True)
+        left = [t for i, t in enumerate(left) if i not in finished]
     return failures
 
 
@@ -245,7 +281,12 @@ def run_tasks(scale: str, block: str, suffix: str = "") -> List[Dict]:
 def stage_run(scale, block, workers, suffix=""):
     todo = [t for t in run_tasks(scale, block, suffix) if not os.path.exists(t["file"])]
     todo.sort(key=lambda t: -t["budget"])                     # long jobs first
-    fails = parallel(_run_task, todo, workers, f"run {block}{suffix}")
+    heavy = [t for t in todo if t["arm"] in HEAVY_ARMS]
+    fails = parallel(_run_task, [t for t in todo if t["arm"] not in HEAVY_ARMS], workers, f"run {block}{suffix}")
+    if heavy:
+        import psutil
+        fit = int(psutil.virtual_memory().available / 1e9 // HEAVY_GB)
+        fails += parallel(_run_task, heavy, max(1, min(workers, fit)), f"run {block}{suffix}, memory-heavy arms")
     _report(scale, f"run_{block}{suffix}", fails)
     return fails
 
@@ -402,9 +443,11 @@ def stage_train(scale, workers):
 
 # ── Timing for time-matched reruns and re-pricing ───────────────────────
 def stage_timing(scale):
-    """Median seconds per inner evaluation of each fixed solver, by dimension (stored runs)."""
+    """Median seconds per inner evaluation of each fixed solver, by dimension (stored runs).
+
+    Memetic and split enter only once the main block has run, so time-matched reruns come after it."""
     rows = []
-    for t in run_tasks(scale, "snapshots"):
+    for t in run_tasks(scale, "snapshots") + [t for t in run_tasks(scale, "main") if t["arm"] in ("memetic", "split")]:
         if os.path.exists(t["file"]):
             r = load_run(t["file"])
             rows.append((r["meta"]["dim"], t["arm"], float(np.median(r["it_t_solve"] / r["it_evals"]))))

@@ -91,7 +91,10 @@ researcher's decision before full-scale runs.
 - **S-18** GA-BO-TR runs from its untouched notebooks. BO-Arena agents are vendored unmodified but run under BoTorch
   0.17.2, not their pinned 0.18.1 (Python 3.14, which HEBO 0.3.6 does not support). **[confirm]**
 - **S-19** Regrets are floored at 1e-8 (COCO's last target), so solved runs tie. A function ties when
-  |A12 - 0.5| <= 1e-12.
+  |A12 - 0.5| <= 1e-12. **[confirm]** this tolerance. A12 counts any difference as a win, and BO trajectories are
+  chaotic: in the smoke run LIRA chose L-BFGS-B at every iteration, yet scored 3 wins, 0 losses, 3 ties against it,
+  because its 10 gradient calls leave L-BFGS-B a slightly smaller budget. Such noise is symmetric, so the tests stay
+  valid, but win counts alone mislead. `primary.csv` therefore reports how often LIRA left L-BFGS-B.
 - **S-20 "4C does not close the gap"** is read as: VBS@C still beats L-BFGS-B at 4C, two-sided p < 0.05.
   **[confirm]** A weaker reading would only ask that L-BFGS-B at 4C does not significantly beat VBS@C.
 - **S-21 "Not worse than Vanilla BO" (G2)** is read as: not significantly worse. This is absence of evidence, not an
@@ -100,3 +103,7 @@ researcher's decision before full-scale runs.
   context model.
 - **S-23** "No probe reuse": the solver pays N_p for the probe, ignores it, and starts from uniform points inside the
   remaining budget.
+- **S-24 Time matching.** Each solver's budget is C times the ratio of L-BFGS-B's to its own median seconds per
+  evaluation. That is approximate: Sobol evaluates in one batch, gets much faster per point at larger budgets, and so
+  still uses less time than L-BFGS-B. `runtime.csv` shows the seconds really used (`*_tm` rows). Measure them on an
+  otherwise idle machine.

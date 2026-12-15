@@ -353,6 +353,8 @@ def analyse(scale: str) -> List[Dict]:
                           compare_family(main, [("lira", "sbs"), ("lira", "lbfgsb")])], ignore_index=True)
         from .stats import holm
         rows["holm_wilcoxon"], rows["holm_sign"] = holm(rows.p_wilcoxon), holm(rows.p_sign)
+        # Where LIRA never leaves L-BFGS-B, wins between the two are trajectory noise (S-19).
+        rows["lira_share_not_lbfgsb"] = [np.nan, *[1 - main[main.arm == "lira"].share_lbfgsb.mean()] * 2]
         state["primary_runs"] = both
         return rows
 
@@ -474,7 +476,8 @@ def price_full_plan() -> pd.DataFrame:
 
     Time per run is scaled by the number of evaluations.  That is too low for the 500-evaluation
     block, where the GP is larger, so it is scaled by evaluations squared there (an upper guess).
-    Real problems (d = 12 to 60, up to 1,000 points) are not measured; the proposal's 2 h per run is used.
+    Real problems use the proposal's 2 h per run.  A d = 60 iteration at 1,000 points was measured at about 7 s
+    on an idle core (5 s fit, 1 s L-BFGS-B), which supports that figure (implementation_log.md).
     """
     runs = load_runs("pricing")
     sec = runs.groupby(["arm", "dim"]).seconds.mean()
@@ -487,9 +490,14 @@ def price_full_plan() -> pd.DataFrame:
                     hours += 2.0 * len(b["seeds"]); continue
                 d = int(p.split("d=")[1])
                 k = ("lbfgsb" if arm == "sbs" else arm, d)     # the SBS is unknown before training
-                if k not in sec.index:
+                t = sec.get(k)
+                if t is None and arm in sec.index.get_level_values(0):    # timed in another dimension
+                    dd = sec[arm].index.to_numpy()
+                    near = int(dd[np.argmin(np.abs(np.log(dd / d)))])
+                    t = sec[arm, near] * (d / near) ** 2              # an upper guess for GP-free arms
+                if t is None:
                     unpriced.add(k); continue
-                hours += sec[k] / 3600 * (ex.outer_budget(b["budget"], p) / (20 * d)) ** 2 * len(b["seeds"])
+                hours += t / 3600 * (ex.outer_budget(b["budget"], p) / (20 * d)) ** 2 * len(b["seeds"])
         rows.append({"block": name, "runs": len(b["problems"]) * len(b["arms"]) * len(b["seeds"]),
                      "core_hours": round(hours, 1), "not_priced": sorted(unpriced) or ""})
     return pd.DataFrame(rows)
