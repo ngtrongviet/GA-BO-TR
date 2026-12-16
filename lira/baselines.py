@@ -2,14 +2,14 @@
 
 turbo1, vanilla_bo   BO-Arena 1.0.0 agents, unmodified (third_party/bo_arena)
 iso_bo               the same agent machinery with one shared lengthscale and LogEI (Tang et al., 2026)
-qlogei_*             GA-BO-TR's Standard-BO arm with decoupled or coupled L-BFGS-B (gate G0)
-gabotr               GA-BO-TR as published (cosine gamma), executed from its notebooks at commit 218b3f8
+qlogei_*             the legacy prototype's Standard-BO arm with decoupled or coupled L-BFGS-B (gate G0)
+gabotr               the legacy prototype (cosine gamma), executed from its notebooks at commit 218b3f8
 hebo                 HEBO 0.3.6 with its torch GP
 cmaes_f, random      CMA-ES and random search on f itself
 AdaScale-TuRBO is a harness arm (bo.py, adascale_lbfgsb).
 
 All start from the shared initial design, except HEBO (own Sobol design),
-GA-BO-TR (own LHS, drawn with the same rule) and random search.
+the legacy prototype (own LHS, drawn with the same rule) and random search.
 """
 import ast
 import contextlib
@@ -27,7 +27,7 @@ from .bo import initial_design, n_init, run_meta
 from .problems import THIRD_PARTY, Problem
 from .utils import derive_seed
 
-# The GA-BO-TR notebooks were removed from the working tree; the published method is read from git.
+# The legacy prototype's notebooks were removed from the working tree; they are read from git.
 LEGACY_COMMIT, LEGACY_PATH = "218b3f8", "GA-BO-TR"
 REPO = os.path.dirname(THIRD_PARTY)
 
@@ -37,7 +37,7 @@ def legacy_notebook(name: str) -> Dict:
     out = subprocess.run(["git", "show", f"{LEGACY_COMMIT}:{LEGACY_PATH}/{name}"], cwd=REPO, capture_output=True,
                          text=True, encoding="utf-8")
     if out.returncode:
-        raise FileNotFoundError(f"GA-BO-TR notebook {name} not found at commit {LEGACY_COMMIT}: {out.stderr.strip()}")
+        raise FileNotFoundError(f"Legacy notebook {name} not found at commit {LEGACY_COMMIT}: {out.stderr.strip()}")
     return json.loads(out.stdout)
 
 
@@ -101,15 +101,15 @@ def run_arena(problem: Problem, name: str, seed: int, budget: int) -> Dict:
     return {"Z": Z, "y": y, "meta": run_meta(problem, name, seed, budget, time.time() - t0)}
 
 
-# ── GA-BO-TR as published ───────────────────────────────────────────────
+# ── Legacy prototype ────────────────────────────────────────────────────
 _LEGACY = None
 
 
 def legacy_namespace() -> Dict:
-    """Imports, classes, functions and constants of the GA-BO-TR notebooks.
+    """Imports, classes, functions and constants of the legacy notebooks.
 
     Only definitions are executed, so nothing is installed, trained or written,
-    and the notebooks stay the single source of the published method.
+    and the notebooks stay the single source of the prototype.
     """
     global _LEGACY
     if _LEGACY is None:
@@ -163,15 +163,15 @@ def run_gabotr(problem: Problem, seed: int, budget: int) -> Dict:
                               gamma_final=0.05, gamma_decay="cosine", use_trust_region=True)
         res = algo.run(problem, func_name=problem.key)
         fails = ns["_GP_FIT_FAIL_COUNT"] - fails
-    # GA-BO-TR can overshoot by one restart design; the extra points are cut.
+    # The prototype can overshoot by one restart design; the extra points are cut.
     return {"Z": np.asarray(res.x_history)[:budget], "y": np.asarray(res.y_history)[:budget],
             "meta": run_meta(problem, "gabotr", seed, budget, time.time() - t0, gp_fit_failures=fails)}
 
 
 def run_qlogei(problem: Problem, seed: int, budget: int, decoupled: bool) -> Dict:
-    """Gate G0: GA-BO-TR's Standard-BO (qLogEI), once per L-BFGS-B implementation.
+    """Gate G0: the legacy prototype's Standard-BO (qLogEI), once per L-BFGS-B implementation.
 
-    The published runs used coupled updates without saying so: BoTorch 0.17.2 falls
+    The prototype's runs used coupled updates without saying so: BoTorch 0.17.2 falls
     back to them, with a debug message only, unless SciPy is 1.13 to 1.17.  Here the
     implementation is forced, and forcing the decoupled one fails if it is unavailable.
     """
@@ -219,7 +219,7 @@ def run_hebo(problem: Problem, seed: int, budget: int) -> Dict:
 
 
 def run_cmaes_f(problem: Problem, seed: int, budget: int) -> Dict:
-    """CMA-ES on f from the best point of the shared design, sigma 0.2, restarts (as in GA-BO-TR)."""
+    """CMA-ES on f from the best point of the shared design, sigma 0.2, restarts (as in the legacy prototype)."""
     import cma
     t0, d = time.time(), problem.dim
     Z = list(initial_design(problem, seed)[:budget])

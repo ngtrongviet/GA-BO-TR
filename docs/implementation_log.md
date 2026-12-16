@@ -4,8 +4,8 @@
 
 No full-scale experiment was started.
 
-**2026-12-15, at the researcher's request:** the legacy `GA-BO-TR/` folder was deleted (all 30 files remain in git at
-commit `218b3f8`), and LIRA's contents moved from `LIRA/` to the repository root. The GA-BO-TR baseline reads its two
+**2026-12-15, at the researcher's request:** the legacy prototype's folder was deleted (all 30 files remain in git at
+commit `218b3f8`), and LIRA's contents moved from `LIRA/` to the repository root. The `gabotr` baseline reads its two
 notebooks from that commit (`lira/baselines.py`, `LEGACY_COMMIT`).
 
 | Part | State |

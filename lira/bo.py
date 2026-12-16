@@ -26,7 +26,7 @@ class TurboState:
     length: float = 0.8
     length_min: float = 0.5 ** 7
     length_max: float = 1.6
-    success_tolerance: int = 3                # TuRBO paper; GA-BO-TR used 10
+    success_tolerance: int = 3                # TuRBO paper; the legacy prototype used 10
     rel_tol: float = 1e-3                     # success threshold, relative to |best|
     successes: int = 0
     failures: int = 0
@@ -102,7 +102,7 @@ def time_matched(arm: Arm, sec_per_eval: Dict[str, float]) -> Arm:
 
 # ── The loop ────────────────────────────────────────────────────────────
 def n_init(d: int) -> int:
-    return max(5, d)                                          # GA-BO-TR's rule
+    return max(5, d)                                          # the legacy prototype's rule
 
 
 def initial_design(problem: Problem, seed: int) -> np.ndarray:

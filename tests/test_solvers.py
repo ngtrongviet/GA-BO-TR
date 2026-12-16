@@ -1,4 +1,4 @@
-"""Budgets, bounds, rank invariance (Proposition 1) and the GA-BO-TR operators."""
+"""Budgets, bounds, rank invariance (Proposition 1) and the GA operators."""
 import numpy as np
 import pytest
 
@@ -131,7 +131,7 @@ def test_boltzmann_starts_keep_the_best_point():
 
 
 def test_operators_match_the_published_notebook():
-    """SBX and polynomial mutation against GA-BO-TR's own code, in distribution."""
+    """SBX and polynomial mutation against the legacy prototype's code, in distribution."""
     from scipy.stats import ks_2samp
     from lira.baselines import legacy_namespace
     Old = legacy_namespace()["GAOptimizer"]

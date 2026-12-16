@@ -1,5 +1,4 @@
-# Python 3.11.  Pins follow GA-BO-TR/deps.txt, which is the set that satisfies
-# hebo 0.3.6 (numpy<1.25) and pflacco 1.2.2 at the same time.
+# Python 3.11.  numpy<1.25 for hebo 0.3.6; scipy 1.13.1 for BoTorch's decoupled L-BFGS-B.
 --extra-index-url https://download.pytorch.org/whl/cpu
 numpy==1.24.3
 scipy==1.13.1

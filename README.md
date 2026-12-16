@@ -84,5 +84,4 @@ Read `lira/` in this order:
 - `docs/implementation_log.md`: status and history.
 - `docs/reference/proposal_and_prompt.txt`: the research proposal.
 
-The GA-BO-TR baseline is run from its original notebooks, read from git at commit `218b3f8`; keep the full git
-history when you clone.
+Some baselines read code from git commit `218b3f8`, so clone with the full git history.

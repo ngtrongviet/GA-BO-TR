@@ -2,8 +2,8 @@
 
 Contract: `solver(oracle, probe, rng)` spends evaluations through the oracle
 until `BudgetSpent`.  The answer is always the best point the oracle has seen,
-so no solver can return a worse point than its own search found (GA-BO-TR's GA
-could, see docs/scientific_decisions.md, L-1).
+so no solver can return a worse point than its own search found (the legacy
+prototype's GA could, see docs/scientific_decisions.md, L-1).
 
 GA, CMA-ES, Sobol argmax, DE and PSO are comparison-based: every decision uses
 the ranking of acquisition values only (Proposition 1).  L-BFGS-B is not.
@@ -135,7 +135,7 @@ def lbfgsb_coupled(oracle: Oracle, probe: Probe, rng, n_starts: int = 10):
 
 # ── Genetic algorithm ───────────────────────────────────────────────────
 def sbx(P1, P2, lo, hi, rng, eta=20.0, p_cross=0.9):
-    """Bounded simulated binary crossover, GA-BO-TR's formula, vectorised."""
+    """Bounded simulated binary crossover (Deb and Agrawal, 1995), vectorised."""
     n, d = P1.shape
     C1, C2 = P1.copy(), P2.copy()
     u = rng.rand(n, d)
@@ -151,7 +151,7 @@ def sbx(P1, P2, lo, hi, rng, eta=20.0, p_cross=0.9):
 
 
 def polynomial_mutation(X, lo, hi, rng, eta=20.0):
-    """Polynomial mutation with rate 1/d, GA-BO-TR's formula, vectorised."""
+    """Polynomial mutation with rate 1/d (Deb and Goyal, 1996), vectorised."""
     n, d = X.shape
     do = rng.rand(n, d) <= 1.0 / d
     u = rng.rand(n, d)
@@ -164,11 +164,11 @@ def polynomial_mutation(X, lo, hi, rng, eta=20.0):
 
 def ga(oracle: Oracle, probe: Probe, rng, pop_init: int = 80, pop_final: int = 20,
        tournament: int = 3, elite_frac: float = 0.1):
-    """GA-BO-TR's GA without the diversity term.
+    """Real-coded GA: SBX, polynomial mutation, tournament selection, elitism.
 
     Selection is a size-3 tournament, which uses ranks only.  Elites keep their
     known values instead of being evaluated again.  The population shrinks
-    linearly from 80 to 20 over the budget, as in GA-BO-TR over 40 generations.
+    linearly from 80 to 20 over the budget, as in the legacy prototype over 40 generations.
     """
     v = probe.values(oracle.acq.kind)
     top = np.argsort(-v, kind="stable")[:pop_init]
@@ -231,7 +231,7 @@ def sobol(oracle: Oracle, probe: Probe, rng):
 
 # ── Atlas-only solvers ──────────────────────────────────────────────────
 def de(oracle: Oracle, probe: Probe, rng, pop_size: int = 50):
-    """GA-BO-TR's DE/rand/1/bin with jittered F and CR."""
+    """DE/rand/1/bin with jittered F and CR."""
     v = probe.values(oracle.acq.kind)
     top = np.argsort(-v, kind="stable")[:pop_size]
     pop, fit = probe.X[top].copy(), v[top].copy()

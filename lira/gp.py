@@ -96,7 +96,7 @@ def lengthscale_prior(prior: str, d: int, length: float = 1.0):
 
     dsp       LogNormal(sqrt2 + log(d)/2, sqrt3)               Hvarfner et al. (2024)
     adascale  LogNormal(sqrt2 + log(L sqrt(d)), sqrt3)         Tang & Paulson (2026), Eq. 7
-    gamma     Gamma(3, 6), the former BoTorch default used by GA-BO-TR
+    gamma     Gamma(3, 6), the former BoTorch default
     """
     from gpytorch.priors import GammaPrior, LogNormalPrior
     if prior == "dsp":
@@ -128,7 +128,7 @@ def fit_gp(X: np.ndarray, y: np.ndarray, prior: str = "dsp", length: float = 1.0
     kernel = MaternKernel(nu=2.5, ard_num_dims=d, lengthscale_prior=ls_prior,
                           lengthscale_constraint=GreaterThan(
                               2.5e-2, transform=None, initial_value=mode.clamp_min(3e-2)))
-    lik = GaussianLikelihood(noise_prior=GammaPrior(1.1, 0.05),          # as in GA-BO-TR
+    lik = GaussianLikelihood(noise_prior=GammaPrior(1.1, 0.05),          # as in the legacy prototype
                              noise_constraint=GreaterThan(noise_floor))
     lik.noise = 1e-3
     with warnings.catch_warnings():

@@ -3,7 +3,7 @@
 Where the proposal is silent or a choice could change a conclusion. **[confirm]** marks choices that need the
 researcher's decision before full-scale runs.
 
-## Findings in the legacy code (GA-BO-TR; removed from the working tree, kept in git at commit 218b3f8)
+## Findings in the legacy prototype (removed from the working tree, kept in git at commit 218b3f8)
 
 | ID | Finding | Consequence in LIRA |
 |---|---|---|
@@ -20,14 +20,14 @@ researcher's decision before full-scale runs.
 ## Harness
 
 - **S-01 GP.** Matern-5/2 ARD, signal variance fixed at 1, noise prior Gamma(1.1, 0.05), noise floor 1e-6 (both as in
-  GA-BO-TR). Arms differ in the lengthscale prior only. **[confirm]** the noise prior: the proposal names only the
+  the legacy prototype). Arms differ in the lengthscale prior only. **[confirm]** the noise prior: the proposal names only the
   lengthscale prior.
 - **S-02 Success threshold [confirm].** TuRBO counts a success when f drops by more than 1e-3·|best|. On BBOB this
   depends on the arbitrary offset f_opt (0 to 1000), so it is not shift-invariant. Kept literal (`rel_tol=1e-3`)
   because the proposal says the state machine stays as in TuRBO. `rel_tol=0` gives strict improvement. On 11
   functions (d = 5, 3 seeds) the two differed only slightly, on f1 and f2.
-- **S-03 Trust region.** L = 0.8, range 2^-7 to 1.6, success tolerance 3, failure tolerance ceil(max(4, d)). GA-BO-TR
-  used 10 successes; the TuRBO paper and the AdaScale paper say 3. A restart drops the region's data and spends a new
+- **S-03 Trust region.** L = 0.8, range 2^-7 to 1.6, success tolerance 3, failure tolerance ceil(max(4, d)). The legacy
+  prototype used 10 successes; the TuRBO paper and the AdaScale paper say 3. A restart drops the region's data and spends a new
   design of max(5, d) points from the same outer budget.
 - **S-04 Budget.** One posterior value costs 1, and so does one value-and-gradient. The probe costs N_p; LIRA pays 10
   more for its gradient calls. Archive points inside the box cost nothing: their posterior follows from the stored
@@ -39,8 +39,8 @@ researcher's decision before full-scale runs.
 
 - **S-06** L-BFGS-B uses SciPy's defaults (also BoTorch's), in unit-cube coordinates, from 10 Boltzmann starts, then
   the next probe points in the same order until the budget ends. Both 2x2 arms start from the points with the best
-  *LogEI* ranks. "Rank selection" in the GA is GA-BO-TR's size-3 tournament, which reads ranks only. CMA-ES gets
-  ranks instead of values. The population solvers' settings are GA-BO-TR's where it has them.
+  *LogEI* ranks. "Rank selection" in the GA is a size-3 tournament, which reads ranks only. CMA-ES gets
+  ranks instead of values. The population solvers' settings are the legacy prototype's where it has them.
 
 ## Features
 
@@ -88,7 +88,7 @@ researcher's decision before full-scale runs.
   Vanilla BO.
 - **S-17 Added control [confirm].** `vanilla_lbfgsb` (360 runs) is not in the proposal. LIRA in Vanilla BO otherwise
   has no comparator that shares its GP, probe and budget.
-- **S-18** GA-BO-TR runs from its notebooks, read from git at commit 218b3f8 (`git show 218b3f8:GA-BO-TR/GA_BO_TR_Part1.ipynb`). BO-Arena agents are vendored unmodified but run under BoTorch
+- **S-18** The `gabotr` baseline runs the legacy prototype's notebooks, read from git at commit 218b3f8 (`git show 218b3f8:GA-BO-TR/GA_BO_TR_Part1.ipynb`). BO-Arena agents are vendored unmodified but run under BoTorch
   0.17.2, not their pinned 0.18.1 (Python 3.14, which HEBO 0.3.6 does not support). **[confirm]**
 - **S-19** Regrets are floored at 1e-8 (COCO's last target), so solved runs tie. A function ties when
   |A12 - 0.5| <= 1e-12. **[confirm]** this tolerance. A12 counts any difference as a win, and BO trajectories are

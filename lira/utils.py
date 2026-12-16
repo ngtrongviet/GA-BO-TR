@@ -16,7 +16,7 @@ def derive_seed(*parts) -> int:
 
 
 def lhs_unit(n: int, d: int, rng: np.random.RandomState) -> np.ndarray:
-    """Latin hypercube in [0,1]^d.  Same draws as GA-BO-TR's `lhs_sample`."""
+    """Latin hypercube in [0,1]^d.  Same draws as the legacy prototype's `lhs_sample`."""
     cut = np.linspace(0, 1, n + 1)
     U = np.zeros((n, d))
     for j in range(d):
