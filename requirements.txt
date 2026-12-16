@@ -11,8 +11,15 @@ linear_operator==0.6.1
 botorch==0.17.2
 cma==3.2.2
 pymoo==0.6.0
-hebo==0.3.6
-pflacco==1.2.2
+# hebo 0.3.6 and GPy are in requirements-nodeps.txt (no installable GPy fits these pins); their other deps:
+catboost>=0.24.4
+disjoint-set
+paramz==0.9.6
+six
+# pflacco 1.2.2 itself is in requirements-nodeps.txt (it asks for scipy~=1.10.1); these are its other deps
+pyDOE~=0.3.8
+numdifftools~=0.9.40
+SALib~=1.4.5
 ioh==0.3.18
 jaxtyping
 seaborn
@@ -26,7 +33,7 @@ psutil
 nbformat
 nbconvert
 ipykernel
-# LassoBench (d = 60).  sparse-ho and LassoBench go in with --no-deps, see README.md
+# Dependencies of sparse-ho and LassoBench, which are in requirements-nodeps.txt
 celer
 libsvmdata
 hyperopt

@@ -77,5 +77,5 @@ On this laptop (Core Ultra 5 225H) each process runs several times slower with 8
 plan from runs made under the load you will use.
 
 ## Environment
-`.venv` (Python 3.11, built with uv). uv was installed with `pip install --user --break-system-packages`.
-sparse-ho and LassoBench were installed with `--no-deps`. Versions: `python -m lira.experiments env`.
+Conda environment `lira` (Python 3.11) from `environment.yml`; it replaced the earlier uv `.venv` on 2026-12-16.
+hebo, GPy, pflacco, sparse-ho and LassoBench are installed with `--no-deps` from `requirements-nodeps.txt`. Versions: `python -m lira.experiments env`.

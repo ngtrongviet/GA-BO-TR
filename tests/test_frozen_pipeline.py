@@ -112,10 +112,11 @@ def _die_or_work(task):
     import signal
     from pathlib import Path
     name, folder = task
+    kill = getattr(signal, "SIGKILL", signal.SIGTERM)          # Windows has no SIGKILL; SIGTERM there is TerminateProcess
     if name == "killer":
-        os.kill(os.getpid(), signal.SIGKILL)                  # what the kernel does when memory runs out
+        os.kill(os.getpid(), kill)                            # what the kernel does when memory runs out
     if name == "once" and not (Path(folder) / "died").exists():
-        (Path(folder) / "died").touch(); os.kill(os.getpid(), signal.SIGKILL)
+        (Path(folder) / "died").touch(); os.kill(os.getpid(), kill)
     (Path(folder) / name).touch()
 
 

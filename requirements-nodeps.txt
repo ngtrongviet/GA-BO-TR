@@ -1,0 +1,7 @@
+# Install with: pip install --no-deps -r requirements-nodeps.txt
+# Their declared dependencies clash with the pins in requirements.txt, which already lists what they need.
+hebo==0.3.6               # needs GPy>=1.9.9, see next line
+GPy==1.14.2               # the only GPy for numpy 1.24 + scipy 1.13 with a wheel; declares paramz>0.9.6, which does not exist
+pflacco==1.2.2            # declares scipy~=1.10.1; LIRA needs scipy 1.13.1 (docs/scientific_decisions.md, L-5)
+sparse-ho @ https://github.com/QB3/sparse-ho/archive/master.zip
+LassoBench @ git+https://github.com/ksehic/LassoBench@cb9702e87c07b83e4c175ab88155ad8272edea0c

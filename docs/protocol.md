@@ -4,7 +4,7 @@ Design, thresholds and statistics are the proposal's (`docs/reference/proposal_a
 `scientific_decisions.md`. This page gives the order of work. Every stage resumes where it stopped.
 
 ```bash
-PY=.venv/bin/python;  RUN="$PY -m lira.experiments"
+conda activate lira;  RUN="python -m lira.experiments"
 $RUN plan --scale full                    # blocks and run counts
 $RUN run  --scale pricing && $RUN price   # G0: measured price of the full plan
 ```
