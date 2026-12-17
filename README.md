@@ -32,19 +32,19 @@ The smoke scale runs the whole pipeline in minutes:
 
 ```bash
 # bash
-for s in "run --block snapshots" freeze study train timing run analyse; do
+for s in "run --block snapshots" freeze study pilot train timing run analyse; do
   python -m lira.experiments $s --scale smoke --workers 8 || break
 done
 ```
 
 ```powershell
 # PowerShell
-foreach ($s in "run --block snapshots", "freeze", "study", "train", "timing", "run", "analyse") {
+foreach ($s in "run --block snapshots", "freeze", "study", "pilot", "train", "timing", "run", "analyse") {
   python -m lira.experiments $s.Split(" ") --scale smoke --workers 8; if (-not $?) { break }
 }
 ```
 
-Tables, gates and figures land in `results/smoke/`. The smoke scale tests the software only; its numbers are not
+Tables, gates and figures land in `results/smoke/`; decided gates are frozen in `results/smoke/gates/`. The smoke scale tests the software only; its numbers are not
 results. The full-scale order of work and its gates (G0 to G4) are in `docs/protocol.md`.
 
 Other stages: `plan` (blocks and run counts), `price` (measured cost of the full plan), `env` (versions and commit).

@@ -124,7 +124,8 @@ def study(fp: FrozenProblem, budget: int = 2000, n_probe: int = 256, n_seeds: in
         for m in ATLAS_SOLVERS:
             run = run_solver(m, acq, lo, hi, probe, budget, seed)
             a = run.anytime(marks)
-            atlas.append({"seed": r, "solver": m, "logei_C4": a[0], "logei_C2": a[1], "logei": a[2]})
+            atlas.append({"seed": r, "solver": m, "logei_C4": a[0], "logei_C2": a[1], "logei": a[2],
+                          "restarts": run.restarts, "max_step": run.max_step})
         # L-BFGS-B without probe reuse: the probe is paid for, then ignored.
         cold = Probe(probe.X[:n_probe], probe.ei[:n_probe], probe.logei[:n_probe], n_probe)
         crng = np.random.RandomState(derive_seed(seed, "cold"))

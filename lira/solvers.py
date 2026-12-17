@@ -198,12 +198,29 @@ def ga(oracle: Oracle, probe: Probe, rng, pop_init: int = 80, pop_final: int = 2
 _VALUE_STOPS = {"tolfun": 0, "tolfunhist": 0, "tolfunrel": 0, "tolstagnation": 10**9, "tolflatfitness": 10**9}
 
 
+CMA_TOL_SIDE = 1e-6                       # restart once every coordinate's step is below this share of the box side
+
+
+def cma_stall_generations(d: int, lam: int) -> int:
+    """Generations without a better best point before a restart (pycma's `tolstagnation` scale)."""
+    return 10 + int(np.ceil(30 * d / lam))
+
+
 def cmaes(oracle: Oracle, probe: Probe, rng, sigma0: float = 0.2):
     """IPOP-CMA-ES in box coordinates.
 
     pycma receives the rank of each offspring instead of its value, so
-    everything it does is a function of ranks by construction.  Infeasible
-    offspring are repaired by projection, never penalised.
+    everything it does is a function of ranks by construction.  The box is
+    handled by pycma's BoundTransform, which maps x and never touches f: the
+    search distribution keeps adapting when the maximum lies on the boundary,
+    where clipped offspring told back as if sampled made the step size grow.
+
+    pycma's value-based stops are off, because the ranks it receives are not
+    comparable across generations.  A run restarts (IPOP: doubled population,
+    uniform mean) when its steps fall below CMA_TOL_SIDE of the box side, or when
+    its best point has not improved for cma_stall_generations; both use only
+    comparisons.  `oracle.restarts` counts the restarts and `oracle.max_step`
+    records the largest step, in box sides.
     """
     import cma
     lo, width, d = oracle.lo, np.maximum(oracle.hi - oracle.lo, 1e-300), oracle.d
@@ -212,13 +229,22 @@ def cmaes(oracle: Oracle, probe: Probe, rng, sigma0: float = 0.2):
     lam = 4 + int(3 * np.log(d))
     while True:
         opts = {"popsize": lam, "seed": int(rng.randint(1, 2**31 - 1)), "verbose": -9, "verb_log": 0,
-                "verb_disp": 0, "CMA_stds": np.ones(d), **_VALUE_STOPS}
+                "verb_disp": 0, "CMA_stds": np.ones(d), "bounds": [0.0, 1.0], "BoundaryHandler": cma.BoundTransform,
+                **_VALUE_STOPS}
         es = cma.CMAEvolutionStrategy(np.clip(mean, 0, 1), sigma0, opts)
+        best, stall, patience = -np.inf, 0, cma_stall_generations(d, lam)
         while not es.stop():
-            Z = [np.clip(z, 0.0, 1.0) for z in es.ask()]
-            f = oracle.value(lo + np.asarray(Z) * width)
+            Z = es.ask()                          # inside the box; pycma maps them back by identity in tell
+            f = oracle.value(lo + np.clip(np.asarray(Z), 0.0, 1.0) * width)
             ranks = np.empty(len(f)); ranks[np.argsort(-f, kind="stable")] = np.arange(len(f))
             es.tell(Z, ranks.tolist())
+            stall = 0 if f.max() > best else stall + 1
+            best = max(best, float(f.max()))
+            step = float(es.sigma * np.sqrt(es.dC).max())
+            oracle.max_step = max(oracle.max_step, step)
+            if stall >= patience or step < CMA_TOL_SIDE:
+                break
+        oracle.restarts += 1
         lam *= 2                                  # IPOP: double the population,
         mean = rng.rand(d)                        # restart from a uniform mean
 

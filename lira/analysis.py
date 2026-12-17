@@ -5,6 +5,7 @@ A part whose inputs are missing is reported as missing, never filled in.
 """
 import json
 import os
+import time
 from typing import Dict, List, Optional
 
 import joblib
@@ -262,18 +263,107 @@ def ecdf_table(sub: pd.DataFrame, n_grid: int = 60) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+# ── Pilot: power and room, set before any stake run ─────────────────────
+N_PRIMARY = 3                                               # stake, LIRA vs SBS, LIRA vs L-BFGS-B
+G1_ALPHA = 0.05 / N_PRIMARY                                 # Holm's first step among the primary tests
+
+
+def round_one(studies: Dict[str, pd.DataFrame]) -> Dict[str, pd.DataFrame]:
+    """Studies restricted to first-round frozen problems (sampled from the drivers' runs, not LIRA's)."""
+    m = studies["meta"]
+    keep = set(m.id[m["round"].fillna(1) == 1]) if "round" in m else set(m.id)
+    return {k: (v[v.id.isin(keep)] if k == "meta" else v[v.problem.isin(keep)]) for k, v in studies.items()}
+
+
+def pilot_effects(atlas: pd.DataFrame, dims) -> pd.Series:
+    """Per-function A12 of VBS@C against L-BFGS-B at C on frozen problems (smaller gap is better).
+
+    Pairs are formed over all (problem, seed) cells of a function, as for outer regrets.  VBS@C is
+    never worse than L-BFGS-B within a cell, so this inner effect is an optimistic proxy of the
+    closed-loop effect: the power it gives is an upper guess.
+    """
+    a = atlas[atlas.solver.isin(PORTFOLIO) & atlas.dim.isin(list(dims))]
+    cell = a.pivot_table(index=["unit", "problem", "seed"], columns="solver", values="gap", aggfunc="mean")
+    if cell.empty:
+        raise ValueError(f"no frozen problems at d in {sorted(dims)}")
+    vbs, lbfgsb = cell[list(PORTFOLIO)].min(axis=1), cell["lbfgsb"]
+    from .stats import a12
+    return pd.Series({u: a12(vbs[u].to_numpy(), lbfgsb[u].to_numpy())
+                      for u in cell.index.get_level_values("unit").unique()}).sort_index()
+
+
+def room_table(atlas: pd.DataFrame, meta: pd.DataFrame) -> pd.DataFrame:
+    """Room left by L-BFGS-B at C, by dimension and box-size stratum (R1)."""
+    from .frozen import SUCCESS_GAP
+    a = atlas[atlas.solver.isin(PORTFOLIO)]
+    cell = a.pivot_table(index=["problem", "seed"], columns="solver", values="gap", aggfunc="mean").reset_index()
+    cell["vbs"] = cell[list(PORTFOLIO)].min(axis=1)
+    cell = cell.merge(meta[["id", "dim", "stratum", "rel_side"]], left_on="problem", right_on="id")
+    cell["room"] = cell.lbfgsb - cell.vbs
+    return cell.groupby(["dim", "stratum"]).agg(
+        problems=("problem", "nunique"), median_rel_side=("rel_side", "median"), gap_lbfgsb=("lbfgsb", "mean"),
+        gap_vbs=("vbs", "mean"), room=("room", "mean"), share_lbfgsb_fails=("lbfgsb", lambda g: (g >= SUCCESS_GAP).mean()),
+        share_with_room=("room", lambda r: (r >= MIN_ROOM).mean())).reset_index()
+
+
+def stage_pilot(scale: str) -> Dict:
+    """Stage `pilot` (after study, before the stake block): G1's power and the room table.
+
+    The power is written once to gates/pilot_power.json and never recomputed, so G1 reads a
+    number that was fixed before the closed-loop runs it judges.
+    """
+    out = ex.path(scale, "gates", "pilot_power.json")
+    studies = round_one(ex.load_studies(scale))
+    room = room_table(studies["atlas"], studies["meta"])
+    room.to_csv(ex.path(scale, "tables", "room.csv"), index=False)
+    print(room.to_string(index=False))
+    if os.path.exists(out):
+        with open(out) as fh:
+            res = json.load(fh)
+        print(f"[pilot] power was set on {res['set_at']}; delete {out} to set it again")
+        return res
+    b = ex.blocks(scale)["stake"]
+    dims = sorted({int(p.split("d=")[1]) for p in b["problems"]})
+    n_units = len({ex.unit_of(p) for p in b["problems"]})
+    s = pilot_effects(studies["atlas"], dims)
+    # L-BFGS-B runs are shared with the snapshot block; only the stake's own arms show that it has started.
+    stake_done = [t["file"] for t in ex.run_tasks(scale, "stake")
+                  if t["arm"] in ("vbs", "lbfgsb_4c") and os.path.exists(t["file"])]
+    res = {"dims": dims, "n_pilot_functions": len(s), "n_stake_functions": n_units, "alpha": G1_ALPHA,
+           "power": power_by_resampling(s.to_numpy(), n_units=n_units, alpha=G1_ALPHA),
+           "sign_test_wins_needed": sign_test_wins_needed(n_units, G1_ALPHA),
+           "a12_per_function": s.to_dict(), "stake_runs_present": len(stake_done),
+           "set_at": time.strftime("%Y-%m-%d %H:%M:%S"), **ex.git_state()}
+    _write_json(out, res)
+    print(json.dumps({k: v for k, v in res.items() if k != "a12_per_function"}, indent=1, default=float))
+    return res
+
+
+def _write_json(file: str, obj: Dict):
+    with open(file + ".tmp", "w") as fh:
+        json.dump(obj, fh, indent=1, default=float)
+    os.replace(file + ".tmp", file)
+
+
 # ── Gates ───────────────────────────────────────────────────────────────
-def gate_g1(stake: pd.DataFrame, atlas: pd.DataFrame, primary_p: float) -> Dict:
-    """`primary_p` is the Holm-adjusted p of VBS@C against L-BFGS-B at C in the primary family."""
+def gate_g1(stake: pd.DataFrame, atlas: pd.DataFrame, pilot: Dict) -> Dict:
+    """G1 from the stake block alone, with the power fixed by the pilot.
+
+    The stake test passes when p < 0.05 / 3.  Then 3p, an upper bound on its Holm-adjusted p
+    whatever the two LIRA tests later give, is below 0.05: the decision cannot depend on LIRA.
+    `atlas` must hold first-round frozen problems only.
+    """
     res = paired_test(unit_scores(stake, "vbs", "lbfgsb").to_numpy())
     # "4C does not close the gap": VBS@C still ahead of L-BFGS-B at 4C over functions.
     c4 = paired_test(unit_scores(stake, "vbs", "lbfgsb_4c").to_numpy())
     per_group = atlas[atlas.solver.isin(PORTFOLIO)].groupby(["group", "unit", "solver"]).gap.mean() \
         .groupby(["group", "solver"]).mean().unstack()
     best = per_group.idxmin(axis=1).to_dict()
-    ok = [res["a12"] > 0.5 and primary_p < 0.05, c4["a12"] > 0.5 and c4["p_wilcoxon"] < 0.05, len(set(best.values())) > 1]
+    ok = [res["a12"] > 0.5 and res["p_wilcoxon"] < G1_ALPHA, c4["a12"] > 0.5 and c4["p_wilcoxon"] < 0.05,
+          len(set(best.values())) > 1, pilot["stake_runs_present"] == 0]
     return {"passed": all(ok), "vbs_beats_lbfgsb": ok[0], "4c_does_not_close": ok[1], "no_single_best": ok[2],
-            "holm_p": primary_p, "vbs_vs_lbfgsb": res, "vbs_vs_lbfgsb_4c": c4, "best_per_group": best}
+            "power_set_before_stake": ok[3], "alpha": G1_ALPHA, "holm_p_bound": min(1.0, N_PRIMARY * res["p_wilcoxon"]),
+            "power": pilot["power"], "vbs_vs_lbfgsb": res, "vbs_vs_lbfgsb_4c": c4, "best_per_group": best}
 
 
 def gate_g2(g2: pd.DataFrame) -> Dict:
@@ -415,18 +505,27 @@ def analyse(scale: str) -> List[Dict]:
     part("g0", g0)
 
     # gates
-    def power():
-        """Pilot: how often each test would pass if functions were redrawn from the stored stake runs."""
-        s = unit_scores(block_runs(runs, scale, "stake"), "vbs", "lbfgsb").to_numpy()
-        return pd.DataFrame([{"n_pilot_functions": len(s), "power_at_24_functions": power_by_resampling(s),
-                              "sign_test_wins_needed_of_24": sign_test_wins_needed(24)}])
-    part("power", power)
+    def pilot():
+        """G1's power, fixed by stage `pilot` before the stake runs (never recomputed here)."""
+        with open(ex.path(scale, "gates", "pilot_power.json")) as fh:
+            return json.load(fh)
+    part("power", lambda: pd.DataFrame([{k: v for k, v in pilot().items() if k != "a12_per_function"}]))
 
     def put(name, fn):
+        """A gate is frozen in gates/<name>.json once decided; later analyses report the frozen decision."""
+        frozen = ex.path(scale, "gates", f"{name}.json")
+        if os.path.exists(frozen):
+            with open(frozen) as fh:
+                gates[name] = json.load(fh)
+            print(f"[analyse] {name}: decided on {gates[name]['decided_at']}; delete {frozen} to decide again")
+            return
         g = part(name, fn)
-        gates[name] = g if g is not None else {"passed": None, "reason": problems[-1]["error"]}
-    put("G1", lambda: gate_g1(block_runs(runs, scale, "stake"), studies["atlas"],
-                              float(_need(prim, "primary").holm_wilcoxon[0])))
+        if g is None:
+            gates[name] = {"passed": None, "reason": problems[-1]["error"]}
+            return
+        gates[name] = {**g, "decided_at": time.strftime("%Y-%m-%d %H:%M:%S"), **ex.git_state()}
+        _write_json(frozen, gates[name])
+    put("G1", lambda: gate_g1(block_runs(runs, scale, "stake"), round_one(studies)["atlas"], pilot()))
     put("G2", lambda: gate_g2(block_runs(runs, scale, "g2")))
     put("G3", lambda: gate_g3(_need(sig, "signal")))
     put("G4", lambda: gate_g4(_need(sel, "selectors"), _need(prim, "primary"),
@@ -439,8 +538,7 @@ def analyse(scale: str) -> List[Dict]:
                         "ga_identical_on_tie_free": float(clean.ga_identical.mean()), "n_tie_free": len(clean)}
     if scale != "full":
         gates["note"] = f"scale '{scale}' checks the software; these are not research results"
-    with open(ex.path(scale, "tables", "gates.json"), "w") as fh:
-        json.dump(gates, fh, indent=1, default=float)
+    _write_json(ex.path(scale, "tables", "gates.json"), gates)
     print(json.dumps(gates, indent=1, default=float))
     from .figures import draw_all
     draw_all(scale, out, studies)

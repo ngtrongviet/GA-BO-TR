@@ -45,25 +45,46 @@ class StartCounts:
 
 
 class DerivedStageA:
-    """Use L-BFGS-B iff (1 - v)^k <= delta, v calibrated to the start census."""
+    """Use L-BFGS-B iff the expected miss probability E[(1 - v*)^k | feature] <= delta.
+
+    The calibration targets the miss probability itself, fitted on the start census.
+    Calibrating v* and plugging E[v* | feature] into (1 - v)^k understates the miss
+    probability, because (1 - v)^k is convex (Jensen).  At the k of the protocol (70 to
+    120) the plug-in rule needed E[v*] below 0.03 to 0.04 to leave L-BFGS-B and never did.
+    Proposition 3 holds conditionally: E[gap | feature] <= E[(1 - v*)^k | feature].
+    The fit depends on k, so one isotonic fit per k is made on first use and cached.
+    `calibrate=False` is the uncalibrated ablation: (1 - feature)^k.
+    """
 
     def __init__(self, delta: float = 0.05, feature: str = "basin_share", calibrate: bool = True):
         self.delta, self.feature, self.calibrate = delta, feature, calibrate
 
     def fit(self, df: pd.DataFrame) -> "DerivedStageA":
-        from sklearn.isotonic import IsotonicRegression
         self.counts = StartCounts.fit(df)
-        if self.calibrate:
-            self.iso = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip")
-            self.iso.fit(df[self.feature], df["v_census"], sample_weight=_by_problem(df))
+        self._x, self._v = df[self.feature].to_numpy(float), df["v_census"].to_numpy(float)
+        self._w, self._fits = _by_problem(df), {}
         return self
 
+    def _iso(self, target: np.ndarray, increasing: bool):
+        from sklearn.isotonic import IsotonicRegression
+        return IsotonicRegression(increasing=increasing, y_min=0.0, y_max=1.0, out_of_bounds="clip") \
+            .fit(self._x, target, sample_weight=self._w)
+
     def basin(self, f: Dict[str, float]) -> float:
-        v = f[self.feature]
-        return float(self.iso.predict([v])[0]) if self.calibrate else float(v)
+        """Calibrated E[v* | feature]: reported beside the census, not used to route."""
+        if not self.calibrate:
+            return float(f[self.feature])
+        if "v" not in self._fits:
+            self._fits["v"] = self._iso(self._v, increasing=True)
+        return float(self._fits["v"].predict([f[self.feature]])[0])
 
     def miss(self, f, d: int, budget_left: int) -> float:
-        return float((1 - self.basin(f)) ** self.counts.k(d, budget_left))
+        k = self.counts.k(d, budget_left)
+        if not self.calibrate:
+            return float((1 - f[self.feature]) ** k)
+        if k not in self._fits:
+            self._fits[k] = self._iso((1 - self._v) ** k, increasing=False)
+        return float(self._fits[k].predict([f[self.feature]])[0])
 
     def use_gradient(self, f, d: int, budget_left: int) -> bool:
         return self.miss(f, d, budget_left) <= self.delta

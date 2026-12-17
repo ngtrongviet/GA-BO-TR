@@ -123,11 +123,29 @@ def test_derived_rule_is_the_formula_and_calibration_removes_bias():
     assert A.counts.k(10, 1734) == 10
     f = {"basin_share": 0.5}
     assert A.basin(f) == pytest.approx(0.25, abs=0.06)
-    assert A.use_gradient(f, 10, 1734) == ((1 - A.basin(f)) ** 10 <= 0.05)
+    assert A.miss(f, 10, 1734) == pytest.approx(0.75 ** 10, abs=0.03)       # v = share^2 exactly in the toy
+    assert A.use_gradient(f, 10, 1734) == (A.miss(f, 10, 1734) <= 0.05)
     # monotone in the basin share, and looser delta never removes L-BFGS-B
     grid = [A.use_gradient({"basin_share": b}, 10, 1734) for b in np.linspace(0, 1, 50)]
     assert grid == sorted(grid)
     assert A.use_gradient({"basin_share": 1.0}, 10, 1734) and not A.use_gradient({"basin_share": 0.0}, 10, 1734)
+
+
+def test_derived_rule_at_protocol_k_sees_mixed_basins():
+    """At k near 100, a feature value shared by problems with v* = 0 and v* = 0.9 misses half the time.
+    The plug-in rule (1 - E[v*])^k would put that at 0.55^100 and always keep L-BFGS-B."""
+    rng = np.random.RandomState(1)
+    phi = rng.rand(400)
+    v = np.where(phi < 0.6, np.where(rng.rand(400) < 0.5, 0.0, 0.9), 0.9)
+    df = pd.DataFrame({"basin_share": phi, "v_census": v, "problem": [f"p{i}" for i in range(400)], "dim": 10,
+                       "lbfgsb_cost": 17.0})
+    A = DerivedStageA(0.05).fit(df)
+    assert A.counts.k(10, 1734) == 102
+    low, high = {"basin_share": 0.3}, {"basin_share": 0.9}
+    assert (1 - A.basin(low)) ** 102 < 1e-20                  # the plug-in miss probability
+    assert A.miss(low, 10, 1734) == pytest.approx(0.5, abs=0.1) and not A.use_gradient(low, 10, 1734)
+    assert A.miss(high, 10, 1734) < 1e-6 and A.use_gradient(high, 10, 1734)
+    assert DerivedStageA(0.05, calibrate=False).fit(df).miss(low, 10, 1734) == pytest.approx(0.7 ** 102)
 
 
 def test_start_counts_interpolate_and_never_drop_below_one():

@@ -41,6 +41,16 @@ researcher's decision before full-scale runs.
   the next probe points in the same order until the budget ends. Both 2x2 arms start from the points with the best
   *LogEI* ranks. "Rank selection" in the GA is a size-3 tournament, which reads ranks only. CMA-ES gets
   ranks instead of values. The population solvers' settings are the legacy prototype's where it has them.
+- **S-25 CMA-ES at the box boundary.** pycma's `BoundTransform` keeps offspring inside the box by a map of x, never of f,
+  so Proposition 1 still holds. Clipping offspring and telling the clipped points back as if sampled made the step
+  size grow when the maximum sat on the boundary, as it often does in small late-run boxes: on f23 d = 5 the step
+  reached 5 to 54 box sides and 85 to 90 % of queries lay on the boundary. With a linear stand-in the clipped step
+  reaches about 30 sides; with the transform it stays below one and shrinks to 1e-9 (`test_cmaes_converges_...`).
+- **S-26 CMA-ES restarts.** pycma's value-based stops stay off, because the ranks it receives are not comparable
+  across generations; with them off, 11 of 12 runs never ended within C = 2000, so IPOP never restarted. A run now
+  restarts (doubled population, uniform mean) when every coordinate's step is below 1e-6 of the box side, or when its
+  best point has not improved for 10 + ceil(30 d / lambda) generations (pycma's stagnation scale). Both use
+  comparisons only. The atlas records `restarts` and `max_step`.
 
 ## Features
 
@@ -72,6 +82,13 @@ researcher's decision before full-scale runs.
 
 ## Selectors
 
+- **S-27 Calibrating stage A to the miss probability.** The proposal calibrates v-hat* to the census and plugs it
+  into (1 - v)^k. Because (1 - v)^k is convex, (1 - E[v* | phi])^k understates E[(1 - v*)^k | phi] (Jensen). At
+  k = 72 to 119 the plug-in rule needs E[v*] below 0.025 to 0.041 to leave L-BFGS-B, and an isotonic mean over a weak
+  feature (Spearman about 0.5) never got there: 80 of 80 boxes kept L-BFGS-B. Stage A now fits, per k, an isotonic
+  regression of (1 - v_census)^k on the basin share and uses L-BFGS-B iff that is at most delta. Proposition 3 is
+  stated conditionally: E[gap | phi] <= E[(1 - v*)^k | phi]. On the smoke frozen problems (d = 5) the rule still keeps
+  L-BFGS-B everywhere, but because only 4 of 96 problems have a true miss above delta at k = 27: no room, not bias.
 - **S-11** k = floor((C - N_p - 10) / median cost of one climb), per dimension on training functions, linear in log d
   between them and constant outside (d = 60 uses the d = 20 cost, which probably overstates k there).
 - **S-12** SBS: smallest mean inner gap on training functions, each function weighing the same, among the four
@@ -95,6 +112,15 @@ researcher's decision before full-scale runs.
   chaotic: in the smoke run LIRA chose L-BFGS-B at every iteration, yet scored 3 wins, 0 losses, 3 ties against it,
   because its 10 gradient calls leave L-BFGS-B a slightly smaller budget. Such noise is symmetric, so the tests stay
   valid, but win counts alone mislead. `primary.csv` therefore reports how often LIRA left L-BFGS-B.
+- **S-28 G1 is decided from the stake block alone.** The stake test passes when p < 0.05/3. Then 3p bounds its
+  Holm-adjusted p in the primary family whatever the two LIRA tests give, so G1 cannot depend on runs made weeks
+  later by the method it gates. The proposal's Holm p < 0.05 is implied. The atlas condition uses first-round frozen
+  problems only, and every gate is frozen in `gates/<G>.json` once decided.
+- **S-29 G1's power is set by a pilot before the stake runs.** Stage `pilot` takes, per function, A12 of VBS@C against
+  L-BFGS-B over the (problem, seed) cells of first-round frozen problems at the stake's dimension, and resamples
+  functions (`stats.power_by_resampling`, alpha = 0.05/3). VBS@C is never worse than L-BFGS-B within a cell, so this
+  inner effect overstates the closed-loop one: the power is an upper guess. The file records how many stake runs
+  existed when it was written; G1 requires none.
 - **S-20 "4C does not close the gap"** is read as: VBS@C still beats L-BFGS-B at 4C, two-sided p < 0.05.
   **[confirm]** A weaker reading would only ask that L-BFGS-B at 4C does not significantly beat VBS@C.
 - **S-21 "Not worse than Vanilla BO" (G2)** is read as: not significantly worse. This is absence of evidence, not an

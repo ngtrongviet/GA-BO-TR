@@ -152,3 +152,30 @@ def test_operators_match_the_published_notebook():
     a = np.array([np.ravel(mut(p1.copy())) for _ in range(n)]).ravel()
     b = polynomial_mutation(np.tile(p1, (n, 1)), lo, hi, np.random.RandomState(1)).ravel()
     assert ks_2samp(a, b).pvalue > 1e-3
+
+
+class Linear:
+    """A stand-in acquisition, linear in x: its maximum over a box is a vertex."""
+    kind = "logei"
+
+    def __init__(self, w):
+        self.w = np.asarray(w, float)
+
+    def value(self, X, kind=None):
+        return np.atleast_2d(X) @ self.w
+
+
+def test_cmaes_converges_to_a_vertex_and_restarts():
+    """The maximum on the boundary is common in small late-run boxes: the search must
+    converge there, not spread out, and the spare budget must go to IPOP restarts."""
+    w, lo, hi = np.array([1.0, -2.0, 0.5, -1.0, 3.0]), np.full(5, 0.2), np.full(5, 0.3)
+    acq, rng = Linear(w), np.random.RandomState(0)
+    X = lo + (hi - lo) * rng.rand(64, 5)
+    from lira.solvers import Probe
+    o = run_solver("cmaes", acq, lo, hi, Probe(X, acq.value(X), acq.value(X), 64), 4000, 1)
+    best = float(np.where(w > 0, hi, lo) @ w)
+    assert o.best()[1] == pytest.approx(best, abs=1e-6 * float(np.abs(w).sum() * 0.1))
+    assert o.restarts >= 1
+    assert o.max_step < 3.0                    # about one box side while adapting; clipped offspring told back reached ~30
+    Q, _ = o.history()
+    assert np.all(Q >= lo) and np.all(Q <= hi)

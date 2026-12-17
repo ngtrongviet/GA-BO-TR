@@ -1,5 +1,15 @@
 # Implementation log
 
+## 2026-12-17: fixes from the external review, sections 3.1 and 3.2
+
+- B1: G1 is decided from the stake block alone (p < 0.05/3, S-28); gates are frozen in `results/<scale>/gates/`.
+- B3: new stage `pilot` (after `study`, before the stake block) fixes G1's power from first-round frozen problems
+  and writes `tables/room.csv` (S-29).
+- CMA-ES: pycma's BoundTransform replaces clip-and-tell (S-25); comparison-based restarts make IPOP real (S-26).
+  Frozen studies made before this change hold the old CMA-ES and must be recomputed.
+- A1: derived stage A calibrates E[(1 - v*)^k | basin share] per k instead of plugging in E[v*] (S-27).
+- Tests: 135 passed. Stored smoke results predate these changes; rerun the smoke pipeline from scratch.
+
 ## Status, 2026-12-15 (end of day)
 
 No full-scale experiment was started.

@@ -120,6 +120,8 @@ class Oracle:
         self.v: List[np.ndarray] = []
         self.counts: List[int] = []          # cost of each stored block
         self.run_costs: List[int] = []       # evaluations of each finished L-BFGS-B run
+        self.restarts = 0                    # restarts of a restarting solver (IPOP-CMA-ES)
+        self.max_step = 0.0                  # largest step of a step-size-adapting solver, in box sides
 
     @property
     def d(self) -> int:

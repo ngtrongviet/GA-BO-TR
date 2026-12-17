@@ -7,6 +7,7 @@ Stages, in order (each one resumes: finished files are never recomputed):
   run       closed-loop runs of one block
   freeze    sample frozen inner problems from stored runs
   study     atlas, reference, 2x2 design, census, features of frozen problems
+  pilot     room table and G1's power from frozen problems; run it before the stake block
   train     selectors: one per held-out function, and one on all functions
   analyse   tables, gates and figures (lira.analysis)
 
@@ -134,19 +135,24 @@ def load_run(file: str) -> Dict:
         return {**{k: z[k] for k in z.files if k != "meta"}, "meta": json.loads(str(z["meta"]))}
 
 
+def git_state() -> Dict:
+    """Commit of the code and whether the working tree differs from it."""
+    import subprocess
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    git = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=repo)
+    dirty = subprocess.run(["git", "status", "--porcelain", "."], capture_output=True, text=True, cwd=repo)
+    return {"git_commit": git.stdout.strip(), "git_dirty": bool(dirty.stdout.strip())}
+
+
 def environment() -> Dict:
     """Versions that decide the numbers.  SciPy is listed because BoTorch's decoupled
     L-BFGS-B needs SciPy 1.13 to 1.17 and falls back to coupled updates silently."""
     import importlib.metadata as md
     import platform
-    import subprocess
     v = {p: md.version(p) for p in ("numpy", "scipy", "torch", "gpytorch", "botorch", "cma", "ioh", "pflacco", "hebo",
                                     "pymoo", "scikit-learn", "gymnasium", "box2d")}
-    git = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=os.path.dirname(ROOT))
-    dirty = subprocess.run(["git", "status", "--porcelain", "."], capture_output=True, text=True,
-                           cwd=os.path.dirname(ROOT))
     return {"python": platform.python_version(), "platform": platform.platform(), "lira": lira.__version__,
-            "git_commit": git.stdout.strip(), "git_dirty": bool(dirty.stdout.strip()), **v}
+            **git_state(), **v}
 
 
 def parallel(fn, tasks: List, workers: int, label: str) -> List[Dict]:
@@ -471,7 +477,8 @@ def stage_plan(scale):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=["plan", "price", "run", "freeze", "study", "train", "timing", "analyse", "env"])
+    ap.add_argument("stage", choices=["plan", "price", "run", "freeze", "study", "pilot", "train", "timing", "analyse",
+                                       "env"])
     ap.add_argument("--scale", choices=["smoke", "pricing", "full"], default="smoke")
     ap.add_argument("--block", help="one block of the plan; all blocks when omitted")
     ap.add_argument("--round", type=int, default=1)
@@ -497,6 +504,10 @@ def main(argv=None):
         fails = stage_freeze(a.scale, a.round)
     elif a.stage == "study":
         fails = stage_study(a.scale, a.workers)
+    elif a.stage == "pilot":
+        from .analysis import stage_pilot
+        stage_pilot(a.scale)
+        fails = []
     elif a.stage == "train":
         fails = stage_train(a.scale, a.workers)
     elif a.stage == "timing":

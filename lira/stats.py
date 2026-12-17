@@ -2,7 +2,7 @@
 
 Regrets are minimised.  A12 is oriented so that > 0.5 favours the first method.
 """
-from typing import Dict, List, Sequence
+from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -86,9 +86,9 @@ def power_by_resampling(scores: np.ndarray, n_units: int = 24, alpha: float = 0.
     return hits / n_boot
 
 
-def sign_test_wins_needed(n: int, alpha: float = 0.05 / 3) -> int:
-    """Smallest number of wins out of n (no ties) that is significant two-sided."""
-    return next(w for w in range(n // 2, n + 1) if binomtest(w, n, 0.5).pvalue < alpha and w > n / 2)
+def sign_test_wins_needed(n: int, alpha: float = 0.05 / 3) -> Optional[int]:
+    """Smallest number of wins out of n (no ties) that is significant two-sided; None if no number is."""
+    return next((w for w in range(n // 2, n + 1) if binomtest(w, n, 0.5).pvalue < alpha and w > n / 2), None)
 
 
 # ── Anytime metrics ─────────────────────────────────────────────────────
