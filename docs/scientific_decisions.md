@@ -48,9 +48,14 @@ researcher's decision before full-scale runs.
   reaches about 30 sides; with the transform it stays below one and shrinks to 1e-9 (`test_cmaes_converges_...`).
 - **S-26 CMA-ES restarts.** pycma's value-based stops stay off, because the ranks it receives are not comparable
   across generations; with them off, 11 of 12 runs never ended within C = 2000, so IPOP never restarted. A run now
-  restarts (doubled population, uniform mean) when every coordinate's step is below 1e-6 of the box side, or when its
-  best point has not improved for 10 + ceil(30 d / lambda) generations (pycma's stagnation scale). Both use
-  comparisons only. The atlas records `restarts` and `max_step`.
+  restarts (doubled population, uniform mean) when every coordinate's step is below 1e-4 of the box side, or when its
+  best point has not improved for 10 + ceil(30 d / lambda) generations. Both use comparisons only. In practice at
+  C = 2000 nearly every restart comes from the step rule (the stall rule fired 9 times in 240 restarts, all at d = 5),
+  because the best point keeps creeping up and resets the count. Restarts per run: about 1 at d = 5, 1 at d = 10 with
+  the 1e-4 tolerance (0.2 with 1e-6), none at d = 20. Five other comparison-based restart rules changed no failure
+  count for the better (57 to 61 failures against 61 of 576), so none was adopted. The atlas records `restarts` and
+  `max_step`. Over 96 boxes x 6 seeds, failures (gap >= 1e-2) fell from 143 to 61 of 576 against the clipped
+  version, and the median gap from 1.4e-4 to 8e-11. Frozen studies made before study version 2 must be recomputed.
 
 ## Features
 
@@ -82,13 +87,24 @@ researcher's decision before full-scale runs.
 
 ## Selectors
 
-- **S-27 Calibrating stage A to the miss probability.** The proposal calibrates v-hat* to the census and plugs it
-  into (1 - v)^k. Because (1 - v)^k is convex, (1 - E[v* | phi])^k understates E[(1 - v*)^k | phi] (Jensen). At
-  k = 72 to 119 the plug-in rule needs E[v*] below 0.025 to 0.041 to leave L-BFGS-B, and an isotonic mean over a weak
-  feature (Spearman about 0.5) never got there: 80 of 80 boxes kept L-BFGS-B. Stage A now fits, per k, an isotonic
-  regression of (1 - v_census)^k on the basin share and uses L-BFGS-B iff that is at most delta. Proposition 3 is
-  stated conditionally: E[gap | phi] <= E[(1 - v*)^k | phi]. On the smoke frozen problems (d = 5) the rule still keeps
-  L-BFGS-B everywhere, but because only 4 of 96 problems have a true miss above delta at k = 27: no room, not bias.
+- **S-27 Calibrating stage A to the miss probability (deviation from the proposal).** The proposal calibrates v-hat*
+  to the census and plugs it into (1 - v)^k. Because (1 - v)^k is convex, (1 - E[v* | phi])^k understates
+  E[(1 - v*)^k | phi] (Jensen). At k = 72 to 119 the plug-in rule needs E[v*] below 0.025 to 0.041 to leave L-BFGS-B,
+  and an isotonic mean over a weak feature never got there: 80 of 80 boxes kept L-BFGS-B. Stage A now fits, per k,
+  an isotonic regression of (1 - v_census)^k on the basin share and uses L-BFGS-B iff that is at most delta.
+  Proposition 3, stated with eps = SUCCESS_GAP (v* counts starts ending with a gap below eps) and k independent
+  uniform starts: P(gap >= eps | phi) <= E[(1 - v*)^k | phi] and E[gap | phi] <= eps + (1 - eps) E[(1 - v*)^k | phi].
+  So delta bounds the chance of a gap of 1 % or more, not the expected gap. L-BFGS-B's starts are the probe's points
+  in Boltzmann order (uniform points only once the 256 probe points are used up, which needs more climbs than C
+  allows), and up to about 5 fewer climbs than k may end within C; the bound is an approximation there, and the
+  census reports its error at k <= 10 (`miss_boltz_k` against `miss_uniform_k`; 13 of 84 boxes differ by more than
+  0.05 at k = 1).
+  **Status: the bias is gone, but routing is not usable yet.** Leave-one-function-out on 80 boxes with a 1,000-start
+  census: the rule leaves L-BFGS-B on 17 of 80 boxes, 16 of them wrongly; it catches 1 of the 8 boxes whose true miss
+  exceeds delta (7 of the 8 are f21 and f23 at d = 10, so a held-out fold cannot learn them); AUC of the predicted
+  miss 0.52. Basin share is too weak (Spearman 0.49 with the census). A stronger feature is a research question.
+  `analyse` reports the confusion table and the delta sweep on first-round frozen problems (`stage_a_confusion.csv`);
+  read it before any closed-loop LIRA run.
 - **S-11** k = floor((C - N_p - 10) / median cost of one climb), per dimension on training functions, linear in log d
   between them and constant outside (d = 60 uses the d = 20 cost, which probably overstates k there).
 - **S-12** SBS: smallest mean inner gap on training functions, each function weighing the same, among the four
@@ -112,15 +128,22 @@ researcher's decision before full-scale runs.
   chaotic: in the smoke run LIRA chose L-BFGS-B at every iteration, yet scored 3 wins, 0 losses, 3 ties against it,
   because its 10 gradient calls leave L-BFGS-B a slightly smaller budget. Such noise is symmetric, so the tests stay
   valid, but win counts alone mislead. `primary.csv` therefore reports how often LIRA left L-BFGS-B.
-- **S-28 G1 is decided from the stake block alone.** The stake test passes when p < 0.05/3. Then 3p bounds its
-  Holm-adjusted p in the primary family whatever the two LIRA tests give, so G1 cannot depend on runs made weeks
-  later by the method it gates. The proposal's Holm p < 0.05 is implied. The atlas condition uses first-round frozen
-  problems only, and every gate is frozen in `gates/<G>.json` once decided.
-- **S-29 G1's power is set by a pilot before the stake runs.** Stage `pilot` takes, per function, A12 of VBS@C against
-  L-BFGS-B over the (problem, seed) cells of first-round frozen problems at the stake's dimension, and resamples
-  functions (`stats.power_by_resampling`, alpha = 0.05/3). VBS@C is never worse than L-BFGS-B within a cell, so this
-  inner effect overstates the closed-loop one: the power is an upper guess. The file records how many stake runs
-  existed when it was written; G1 requires none.
+- **S-28 G1 is decided from the stake block alone (deviation from the proposal).** The stake test passes when
+  p < 0.05/3. Then 3p bounds its Holm-adjusted p in the primary family whatever the two LIRA tests give, so G1 cannot
+  depend on runs made weeks later by the method it gates. This is stricter than the proposal's Holm p < 0.05: about
+  4 % of p triples pass Holm but fail G1, e.g. p = (0.02, 0.001, 0.9). `primary.csv` may then show a Holm p below
+  0.05 for the stake while `G1.json` fails; G1.json decides. The atlas condition uses first-round frozen problems
+  only. Every gate is frozen in `gates/<G>.json` once decided (not `null`).
+- **S-29 Pilot: go / no-go before the stake (replaces a power estimate).** Stage `pilot` takes, per function, A12 of
+  VBS@C against L-BFGS-B over the (problem, seed) cells of first-round frozen problems at the stake's dimension. A cell
+  counts as a VBS win only when the room is at least MIN_ROOM = 1e-4, the threshold of `room.csv`: raw gaps let
+  rounding errors (room up to 1.7e-9 where L-BFGS-B already solves every box) produce a pass probability of 0.99.
+  VBS@C never loses a cell, so every A12 is at least 0.5, the exact Wilcoxon p is 2 / 2^n over the n functions with
+  room, and the resampled pass probability is P(Bin(24, q) >= 7), q the share of functions with room. It measures how
+  common room is, not an effect size, so it is a go / no-go indicator (`go` when at least 0.8), not a power. The pilot
+  refuses to run until every frozen problem has a study of the current version (`frozen.STUDY_VERSION`), and is
+  written once. It records the stake runs present (the stake's own arms `vbs` and `lbfgsb_4c`; its L-BFGS-B runs are
+  shared with the snapshots). A pilot written after stake runs existed leaves G1 `null`, never failed.
 - **S-20 "4C does not close the gap"** is read as: VBS@C still beats L-BFGS-B at 4C, two-sided p < 0.05.
   **[confirm]** A weaker reading would only ask that L-BFGS-B at 4C does not significantly beat VBS@C.
 - **S-21 "Not worse than Vanilla BO" (G2)** is read as: not significantly worse. This is absence of evidence, not an

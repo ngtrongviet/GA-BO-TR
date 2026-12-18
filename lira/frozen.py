@@ -18,6 +18,7 @@ from .utils import box_coords, derive_seed, in_box
 
 ATLAS_SOLVERS = PORTFOLIO + ("memetic", "split", "de", "pso")
 SUCCESS_GAP = 0.01                                           # success: gap below 1 %
+STUDY_VERSION = 2                                            # 2: CMA-ES with BoundTransform and restarts (S-25, S-26)
 
 
 @dataclass
@@ -184,7 +185,7 @@ def study(fp: FrozenProblem, budget: int = 2000, n_probe: int = 256, n_seeds: in
             [not hit[start_order(probe.logei[:n_probe], rng, k, "boltzmann")[:k]].any() for _ in range(500)]))
         miss[f"miss_rank_{k}"] = float(not hit[start_order(probe.logei[:n_probe], rng, k, "rank")[:k]].any())
     n_modes = len(np.unique(np.round(ends, 4)))
-    return {"meta": {**fp.meta, "rel_side": fp.rel_side, "n_data": len(fp.gp.X),
+    return {"meta": {**fp.meta, "study_version": STUDY_VERSION, "rel_side": fp.rel_side, "n_data": len(fp.gp.X),
                      "n_in_box": int(in_box(fp.gp.X, lo, hi).sum()), "budget": budget, "n_probe": n_probe,
                      "ref_logei": ref, "ref_runs": ref_runs, "v_census": v_census, "n_end_values": n_modes,
                      "lbfgsb_cost": float(np.median(costs)), **miss},

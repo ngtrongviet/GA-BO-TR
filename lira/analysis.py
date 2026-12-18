@@ -102,6 +102,34 @@ def held_out(scale: str, table: pd.DataFrame) -> Dict[str, pd.DataFrame]:
     return {"choice": pd.concat(choice, ignore_index=True), "diff": pd.concat(diff, ignore_index=True)}
 
 
+def stage_a_confusion(scale: str, table: pd.DataFrame, problems=None) -> pd.DataFrame:
+    """Derived stage A against the census, leave-one-function-out, for each delta (S-27).
+
+    One row per (frozen problem, probe seed).  `need`: the census miss (1 - v_census)^k exceeds
+    delta, so L-BFGS-B should be left; `leave`: stage A leaves it.  AUC of the predicted miss
+    against `need`.  `problems` restricts the rows (first-round problems before closed-loop runs).
+    """
+    from sklearn.metrics import roc_auc_score
+    inner = ex.INNER[scale]
+    left = inner["inner_budget"] - inner["n_probe"] - 10
+    t = table if problems is None else table[table.problem.isin(problems)]
+    pred, true = [], []
+    for unit, g in t.groupby("unit"):
+        A = joblib.load(ex.path(scale, "selectors", f"without_{unit}.joblib"))["lira"].A
+        for f in g.to_dict("records"):
+            k = A.counts.k(int(f["dim"]), left)
+            pred.append(A.miss(f, int(f["dim"]), left)); true.append((1 - f["v_census"]) ** k)
+    pred, true, rows = np.array(pred), np.array(true), []
+    for delta in DELTAS:
+        need, leave = true > delta, pred > delta
+        rows.append({"delta": delta, "rows": len(pred), "need": int(need.sum()), "leave": int(leave.sum()),
+                     "caught": int((need & leave).sum()), "false_leave": int((leave & ~need).sum()),
+                     "missed": int((need & ~leave).sum()),
+                     "mean_true_miss_kept": float(true[~leave].mean()) if (~leave).any() else np.nan,
+                     "auc": float(roc_auc_score(need, pred)) if 0 < need.sum() < len(need) else np.nan})
+    return pd.DataFrame(rows)
+
+
 def _chosen(g, name, solver):
     gap = np.array([g[f"gap_{s}"].iloc[i] for i, s in enumerate(solver)])
     return pd.DataFrame({"selector": name, "problem": g.problem.to_numpy(), "unit": g.unit.to_numpy(),
@@ -275,21 +303,35 @@ def round_one(studies: Dict[str, pd.DataFrame]) -> Dict[str, pd.DataFrame]:
     return {k: (v[v.id.isin(keep)] if k == "meta" else v[v.problem.isin(keep)]) for k, v in studies.items()}
 
 
-def pilot_effects(atlas: pd.DataFrame, dims) -> pd.Series:
+def pilot_effects(atlas: pd.DataFrame, dims, min_room: float = MIN_ROOM) -> pd.Series:
     """Per-function A12 of VBS@C against L-BFGS-B at C on frozen problems (smaller gap is better).
 
-    Pairs are formed over all (problem, seed) cells of a function, as for outer regrets.  VBS@C is
-    never worse than L-BFGS-B within a cell, so this inner effect is an optimistic proxy of the
-    closed-loop effect: the power it gives is an upper guess.
+    Pairs are formed over all (problem, seed) cells of a function, as for outer regrets.  VBS@C
+    counts as better in a cell only when it beats L-BFGS-B by at least `min_room` (the room
+    threshold of room.csv); smaller differences are rounding, so the cell ties.  A threshold on the
+    room, not a floor on the gaps, also ties cells where every solver is stuck in the same mode.
     """
     a = atlas[atlas.solver.isin(PORTFOLIO) & atlas.dim.isin(list(dims))]
     cell = a.pivot_table(index=["unit", "problem", "seed"], columns="solver", values="gap", aggfunc="mean")
     if cell.empty:
         raise ValueError(f"no frozen problems at d in {sorted(dims)}")
-    vbs, lbfgsb = cell[list(PORTFOLIO)].min(axis=1), cell["lbfgsb"]
+    lbfgsb = cell["lbfgsb"]
+    vbs = cell[list(PORTFOLIO)].min(axis=1)
+    vbs = vbs.where(lbfgsb - vbs >= min_room, lbfgsb)
     from .stats import a12
     return pd.Series({u: a12(vbs[u].to_numpy(), lbfgsb[u].to_numpy())
                       for u in cell.index.get_level_values("unit").unique()}).sort_index()
+
+
+def functions_needed(n_units: int, alpha: float = None) -> Optional[int]:
+    """Fewest functions with room for the stake test to pass when no function goes the other way.
+
+    VBS@C never loses a cell, so every per-function A12 is at least 0.5 and the exact Wilcoxon p
+    is 2 / 2^n over the n functions with room: the pilot can only say whether n is large enough.
+    """
+    alpha = G1_ALPHA if alpha is None else alpha
+    return next((n for n in range(1, n_units + 1)
+                 if paired_test(np.r_[np.full(n, 0.6), np.full(n_units - n, 0.5)])["p_wilcoxon"] < alpha), None)
 
 
 def room_table(atlas: pd.DataFrame, meta: pd.DataFrame) -> pd.DataFrame:
@@ -306,21 +348,34 @@ def room_table(atlas: pd.DataFrame, meta: pd.DataFrame) -> pd.DataFrame:
         share_with_room=("room", lambda r: (r >= MIN_ROOM).mean())).reset_index()
 
 
-def stage_pilot(scale: str) -> Dict:
-    """Stage `pilot` (after study, before the stake block): G1's power and the room table.
+GO_LEVEL = 0.8                                              # pass probability needed to run the stake block
 
-    The power is written once to gates/pilot_power.json and never recomputed, so G1 reads a
-    number that was fixed before the closed-loop runs it judges.
+
+def stage_pilot(scale: str) -> Dict:
+    """Stage `pilot` (after study, before the stake block): go / no-go for the stake, and the room table.
+
+    Per-function effects come from first-round frozen problems (pilot_effects).  Since VBS@C never
+    loses a cell, the resampled pass probability is P(Bin(n_stake, q) >= functions_needed), q being
+    the share of functions with room: it measures how common room is, not the size of an effect.
+    It is written once to gates/pilot.json, only when every frozen problem has a current study,
+    and never recomputed, so it is fixed before the closed-loop runs G1 judges.
     """
-    out = ex.path(scale, "gates", "pilot_power.json")
-    studies = round_one(ex.load_studies(scale))
+    from .frozen import STUDY_VERSION
+    out = ex.path(scale, "gates", "pilot.json")
+    frozen = {f[:-4] for f in os.listdir(os.path.dirname(ex.path(scale, "frozen", "x"))) if f.endswith(".npz")}
+    studies = ex.load_studies(scale)
+    old = studies["meta"].get("study_version", pd.Series(1, index=studies["meta"].index)).fillna(1) < STUDY_VERSION
+    if frozen - set(studies["meta"].id) or old.any():
+        raise ValueError(f"{len(frozen - set(studies['meta'].id))} frozen problems lack a study and "
+                         f"{int(old.sum())} studies predate study version {STUDY_VERSION}: run `study` first")
+    studies = round_one(studies)
     room = room_table(studies["atlas"], studies["meta"])
     room.to_csv(ex.path(scale, "tables", "room.csv"), index=False)
     print(room.to_string(index=False))
     if os.path.exists(out):
         with open(out) as fh:
             res = json.load(fh)
-        print(f"[pilot] power was set on {res['set_at']}; delete {out} to set it again")
+        print(f"[pilot] set on {res['set_at']}; delete {out} to set it again")
         return res
     b = ex.blocks(scale)["stake"]
     dims = sorted({int(p.split("d=")[1]) for p in b["problems"]})
@@ -329,9 +384,11 @@ def stage_pilot(scale: str) -> Dict:
     # L-BFGS-B runs are shared with the snapshot block; only the stake's own arms show that it has started.
     stake_done = [t["file"] for t in ex.run_tasks(scale, "stake")
                   if t["arm"] in ("vbs", "lbfgsb_4c") and os.path.exists(t["file"])]
+    p_pass = power_by_resampling(s.to_numpy(), n_units=n_units, alpha=G1_ALPHA)
     res = {"dims": dims, "n_pilot_functions": len(s), "n_stake_functions": n_units, "alpha": G1_ALPHA,
-           "power": power_by_resampling(s.to_numpy(), n_units=n_units, alpha=G1_ALPHA),
-           "sign_test_wins_needed": sign_test_wins_needed(n_units, G1_ALPHA),
+           "min_room": MIN_ROOM, "share_functions_with_room": float((s > 0.5).mean()),
+           "functions_with_room_needed": functions_needed(n_units), "pass_probability": p_pass,
+           "go": bool(p_pass >= GO_LEVEL), "go_level": GO_LEVEL,
            "a12_per_function": s.to_dict(), "stake_runs_present": len(stake_done),
            "set_at": time.strftime("%Y-%m-%d %H:%M:%S"), **ex.git_state()}
     _write_json(out, res)
@@ -347,12 +404,17 @@ def _write_json(file: str, obj: Dict):
 
 # ── Gates ───────────────────────────────────────────────────────────────
 def gate_g1(stake: pd.DataFrame, atlas: pd.DataFrame, pilot: Dict) -> Dict:
-    """G1 from the stake block alone, with the power fixed by the pilot.
+    """G1 from the stake block alone, with the pilot fixed before it.
 
     The stake test passes when p < 0.05 / 3.  Then 3p, an upper bound on its Holm-adjusted p
     whatever the two LIRA tests later give, is below 0.05: the decision cannot depend on LIRA.
+    This is stricter than the proposal's Holm p < 0.05 (S-28).  A pilot written after stake runs
+    existed cannot have been fixed in advance: G1 is then undecided, not failed.
     `atlas` must hold first-round frozen problems only.
     """
+    if pilot["stake_runs_present"]:
+        raise ValueError(f"the pilot was set with {pilot['stake_runs_present']} stake runs present; "
+                         "G1 needs a pilot fixed before the stake block")
     res = paired_test(unit_scores(stake, "vbs", "lbfgsb").to_numpy())
     # "4C does not close the gap": VBS@C still ahead of L-BFGS-B at 4C over functions.
     c4 = paired_test(unit_scores(stake, "vbs", "lbfgsb_4c").to_numpy())
@@ -360,10 +422,10 @@ def gate_g1(stake: pd.DataFrame, atlas: pd.DataFrame, pilot: Dict) -> Dict:
         .groupby(["group", "solver"]).mean().unstack()
     best = per_group.idxmin(axis=1).to_dict()
     ok = [res["a12"] > 0.5 and res["p_wilcoxon"] < G1_ALPHA, c4["a12"] > 0.5 and c4["p_wilcoxon"] < 0.05,
-          len(set(best.values())) > 1, pilot["stake_runs_present"] == 0]
+          len(set(best.values())) > 1]
     return {"passed": all(ok), "vbs_beats_lbfgsb": ok[0], "4c_does_not_close": ok[1], "no_single_best": ok[2],
-            "power_set_before_stake": ok[3], "alpha": G1_ALPHA, "holm_p_bound": min(1.0, N_PRIMARY * res["p_wilcoxon"]),
-            "power": pilot["power"], "vbs_vs_lbfgsb": res, "vbs_vs_lbfgsb_4c": c4, "best_per_group": best}
+            "alpha": G1_ALPHA, "holm_p_bound": min(1.0, N_PRIMARY * res["p_wilcoxon"]),
+            "pilot_go": pilot["go"], "pilot_pass_probability": pilot["pass_probability"], "vbs_vs_lbfgsb": res, "vbs_vs_lbfgsb_4c": c4, "best_per_group": best}
 
 
 def gate_g2(g2: pd.DataFrame) -> Dict:
@@ -426,6 +488,7 @@ def analyse(scale: str) -> List[Dict]:
     dec = part("decomposition", lambda: decomposition(studies))
     part("routing_vs_splitting", lambda: routing_vs_splitting(studies, h["choice"], scale))
     part("rubber_ruler", lambda: rubber_ruler(scale, studies))
+    part("stage_a_confusion", lambda: stage_a_confusion(scale, table, set(round_one(studies)["meta"].id)))
     part("probe_icc", lambda: probe_size_icc(studies))
     part("probe_size", lambda: probe_size_selection(scale, studies))
     part("probe_reuse", lambda: probe_reuse(studies))
@@ -507,9 +570,9 @@ def analyse(scale: str) -> List[Dict]:
     # gates
     def pilot():
         """G1's power, fixed by stage `pilot` before the stake runs (never recomputed here)."""
-        with open(ex.path(scale, "gates", "pilot_power.json")) as fh:
+        with open(ex.path(scale, "gates", "pilot.json")) as fh:
             return json.load(fh)
-    part("power", lambda: pd.DataFrame([{k: v for k, v in pilot().items() if k != "a12_per_function"}]))
+    part("pilot", lambda: pd.DataFrame([{k: v for k, v in pilot().items() if k != "a12_per_function"}]))
 
     def put(name, fn):
         """A gate is frozen in gates/<name>.json once decided; later analyses report the frozen decision."""

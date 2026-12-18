@@ -45,15 +45,22 @@ class StartCounts:
 
 
 class DerivedStageA:
-    """Use L-BFGS-B iff the expected miss probability E[(1 - v*)^k | feature] <= delta.
+    """Use L-BFGS-B iff the calibrated miss probability E[(1 - v*)^k | feature] <= delta.
 
-    The calibration targets the miss probability itself, fitted on the start census.
-    Calibrating v* and plugging E[v* | feature] into (1 - v)^k understates the miss
-    probability, because (1 - v)^k is convex (Jensen).  At the k of the protocol (70 to
-    120) the plug-in rule needed E[v*] below 0.03 to 0.04 to leave L-BFGS-B and never did.
-    Proposition 3 holds conditionally: E[gap | feature] <= E[(1 - v*)^k | feature].
-    The fit depends on k, so one isotonic fit per k is made on first use and cached.
-    `calibrate=False` is the uncalibrated ablation: (1 - feature)^k.
+    v* is the census share of uniform starts that end with a gap below eps = SUCCESS_GAP.
+    For k independent uniform starts, Proposition 3 reads, conditionally on the feature:
+        P(gap >= eps | feature) <= E[(1 - v*)^k | feature]
+        E[gap | feature] <= eps + (1 - eps) E[(1 - v*)^k | feature]
+    so delta bounds the chance of a gap of 1 % or more, not the expected gap.  L-BFGS-B's starts
+    are probe points in Boltzmann order, not uniform draws, and the climbs that end within the
+    budget can be a few fewer than k: the bound is then an approximation, whose error the
+    census measures (miss_boltz_k against miss_uniform_k).
+
+    The calibration targets the miss probability itself.  Plugging a calibrated E[v* | feature]
+    into (1 - v)^k understates it, because (1 - v)^k is convex (Jensen): at the k of the
+    protocol (70 to 120) the plug-in rule never left L-BFGS-B.  The fit depends on k, so one
+    isotonic fit per k is made on first use and cached.  `calibrate=False` is the uncalibrated
+    ablation, (1 - feature)^k, and needs no census.
     """
 
     def __init__(self, delta: float = 0.05, feature: str = "basin_share", calibrate: bool = True):
@@ -61,8 +68,10 @@ class DerivedStageA:
 
     def fit(self, df: pd.DataFrame) -> "DerivedStageA":
         self.counts = StartCounts.fit(df)
-        self._x, self._v = df[self.feature].to_numpy(float), df["v_census"].to_numpy(float)
-        self._w, self._fits = _by_problem(df), {}
+        self._fits = {}
+        if self.calibrate:
+            self._x, self._v = df[self.feature].to_numpy(float), df["v_census"].to_numpy(float)
+            self._w = _by_problem(df)
         return self
 
     def _iso(self, target: np.ndarray, increasing: bool):
@@ -71,7 +80,8 @@ class DerivedStageA:
             .fit(self._x, target, sample_weight=self._w)
 
     def basin(self, f: Dict[str, float]) -> float:
-        """Calibrated E[v* | feature]: reported beside the census, not used to route."""
+        """Calibrated E[v* | feature], for comparing the feature with the census (Figure 4a).
+        Routing does not use it: see the class docstring."""
         if not self.calibrate:
             return float(f[self.feature])
         if "v" not in self._fits:

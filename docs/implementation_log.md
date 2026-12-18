@@ -1,5 +1,22 @@
 # Implementation log
 
+## 2026-12-18: fixes from the second review (section 8)
+
+- B3b: the pilot counted rounding errors as room (pass probability 0.99 where L-BFGS-B solves every box). A cell now
+  counts as a VBS win only with room >= 1e-4. The number is a go / no-go indicator, not a power (S-29); the file is
+  `gates/pilot.json`. The pilot refuses to run until every frozen problem has a study of `STUDY_VERSION` 2.
+- G1 stays `null` (not failed, not frozen) when the pilot was written after stake runs; S-28 recorded as a deviation.
+- Proposition 3 restated with eps = SUCCESS_GAP and the Boltzmann-ordered starts (S-27). Note: after the first 10
+  starts L-BFGS-B climbs from the remaining probe points in Boltzmann order, not from uniform points, so the
+  review's m = N - 10 uniform climbs does not describe the code; the bound is stated for uniform starts and its
+  error is what the census measures.
+- New table `stage_a_confusion.csv` (leave, false leave, caught, missed, AUC per delta, first-round problems).
+- CMA-ES: CMA_TOL_SIDE 1e-6 -> 1e-4; docs say restarts come almost only from the step rule. Proposition 1 test:
+  arctan replaced by v + tanh(v), which does not merge distinct LogEI values near -3e6; max_step bound 10.
+- B13: thread variables are set, not defaulted; `lira.pin_threads()` (threadpoolctl and torch) runs in every run
+  and study task; every run's meta stores `threads`.
+- To do before G1: rerun `study` on all frozen problems (study version 2), then `pilot`.
+
 ## 2026-12-17: fixes from the external review, sections 3.1 and 3.2
 
 - B1: G1 is decided from the stake block alone (p < 0.05/3, S-28); gates are frozen in `results/<scale>/gates/`.

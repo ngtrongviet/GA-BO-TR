@@ -10,6 +10,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from . import thread_state
 from .acquisition import Acquisition
 from .features import N_GRAD, context_features, lira_features
 from .gp import fit_gp
@@ -207,7 +208,7 @@ def run_meta(problem: Problem, arm: str, seed: int, budget: int, seconds: float,
     return {"run_id": run_id(arm, problem.key, seed, budget), "arm": arm, "problem": problem.key, "unit": problem.unit,
             "group": problem.meta.get("group"), "suite": problem.meta.get("suite"), "dim": problem.dim,
             "instance": problem.meta.get("instance", 0), "seed": seed, "budget": budget, "f_opt": problem.f_opt,
-            "seconds": seconds, **extra}
+            "seconds": seconds, "threads": thread_state(), **extra}
 
 
 def run_id(arm: str, problem_key: str, seed: int, budget: int) -> str:

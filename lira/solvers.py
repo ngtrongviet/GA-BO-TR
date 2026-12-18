@@ -198,7 +198,7 @@ def ga(oracle: Oracle, probe: Probe, rng, pop_init: int = 80, pop_final: int = 2
 _VALUE_STOPS = {"tolfun": 0, "tolfunhist": 0, "tolfunrel": 0, "tolstagnation": 10**9, "tolflatfitness": 10**9}
 
 
-CMA_TOL_SIDE = 1e-6                       # restart once every coordinate's step is below this share of the box side
+CMA_TOL_SIDE = 1e-4                       # restart once every coordinate's step is below this share of the box side
 
 
 def cma_stall_generations(d: int, lam: int) -> int:
@@ -219,7 +219,10 @@ def cmaes(oracle: Oracle, probe: Probe, rng, sigma0: float = 0.2):
     comparable across generations.  A run restarts (IPOP: doubled population,
     uniform mean) when its steps fall below CMA_TOL_SIDE of the box side, or when
     its best point has not improved for cma_stall_generations; both use only
-    comparisons.  `oracle.restarts` counts the restarts and `oracle.max_step`
+    comparisons.  At C = 2000 nearly every restart comes from the step rule: the
+    best point keeps creeping up (by 1e-6 in LogEI), which resets the stall count.
+    Restarts average about 1 per run at d = 5 and fewer at d = 10; at d = 20 a run
+    rarely ends within C.  `oracle.restarts` counts the restarts and `oracle.max_step`
     records the largest step, in box sides.
     """
     import cma

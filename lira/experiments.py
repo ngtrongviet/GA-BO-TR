@@ -234,6 +234,7 @@ def _run_one(task: Dict):
     from .baselines import OUTER_BASELINES
     from .bo import HARNESS_ARMS, run_bo, time_matched
     from .problems import make_problem
+    lira.pin_threads()
     scale, arm, seed, budget = task["scale"], task["arm"], task["seed"], task["budget"]
     problem = make_problem(task["problem"])
     name = arm[:-3] if arm.endswith("_tm") else arm
@@ -345,6 +346,7 @@ def _study_task(a):
 
 def _study_one(src, dst, scale):
     from .frozen import FrozenProblem, study
+    lira.pin_threads()
     kw = {k: v for k, v in STUDY[scale].items() if k != "n_snapshots"}
     t0 = time.time()
     res = study(FrozenProblem.load(src), **kw)

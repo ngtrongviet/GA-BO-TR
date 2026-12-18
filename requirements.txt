@@ -4,6 +4,7 @@ numpy==1.24.3
 scipy==1.13.1
 pandas==2.0.3
 scikit-learn==1.2.2
+threadpoolctl==3.8.0     # pins BLAS threads at run time (lira.pin_threads)
 torch==2.6.0+cpu
 gpytorch==1.15.2
 linear_operator==0.6.1

@@ -121,3 +121,18 @@ def test_problem_optima():
         p, q = (make_problem(f"bbob:f={f},i=2,d=5") for _ in range(2))
         z = rng.rand(5)
         assert p(z) == q(z) and min(p(x) for x in rng.rand(200, 5)) > p.f_opt
+
+
+def test_threads_are_pinned_even_when_preset():
+    """B13: a preset OMP_NUM_THREADS and torch imported before lira must not leave more than one thread."""
+    import json
+    import os
+    import subprocess
+    import sys
+    code = ("import torch, lira, json; lira.pin_threads(); s = lira.thread_state(); "
+            "print(json.dumps(s))")
+    env = {**os.environ, "OMP_NUM_THREADS": "4", "MKL_NUM_THREADS": "4"}
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = subprocess.run([sys.executable, "-c", code], env=env, cwd=root, capture_output=True, text=True, check=True)
+    s = json.loads(out.stdout.strip().splitlines()[-1])
+    assert set(s["env"].values()) == {"1"} and s["torch"] == 1 and all(n == 1 for _, n in s["pools"])

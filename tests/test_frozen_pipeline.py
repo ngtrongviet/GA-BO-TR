@@ -86,22 +86,23 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
     ex.stage_freeze("smoke")
     assert ex.stage_study("smoke", 0) == []
     pilot = analysis.stage_pilot("smoke")
-    assert pilot["stake_runs_present"] == 0 and 0 <= pilot["power"] <= 1
+    assert pilot["stake_runs_present"] == 0 and 0 <= pilot["pass_probability"] <= 1
+    assert pilot["functions_with_room_needed"] is None and not pilot["go"]    # 4 functions can never pass
     assert (tmp_path / "smoke" / "tables" / "room.csv").exists()
     assert ex.stage_train("smoke", 0) == [] and ex.stage_run("smoke", "stake", 0) == []
     # G1 is decided from the stake block alone, before any LIRA run exists (protocol step 3)
     missing = {p["task"] for p in analysis.analyse("smoke")}
     assert "primary" in missing and "G1" not in missing
     g1 = json.loads((tmp_path / "smoke" / "gates" / "G1.json").read_text())
-    assert g1["passed"] is not None and g1["power_set_before_stake"]
+    assert g1["passed"] is False and g1["pilot_go"] is False
     assert g1["holm_p_bound"] == pytest.approx(min(1.0, 3 * g1["vbs_vs_lbfgsb"]["p_wilcoxon"]))
     assert analysis.stage_pilot("smoke")["set_at"] == pilot["set_at"]          # the power is never reset
     assert ex.stage_run("smoke", "main", 0) == []
     ex.stage_timing("smoke")
     missing = {p["task"] for p in analysis.analyse("smoke")}
     assert json.loads((tmp_path / "smoke" / "gates" / "G1.json").read_text()) == g1   # frozen once decided
-    assert not missing & {"selectors", "signal", "decomposition", "routing_vs_splitting", "rubber_ruler", "primary",
-                          "G1", "G3", "G4", "ecdf"}
+    assert not missing & {"selectors", "stage_a_confusion", "signal", "decomposition", "routing_vs_splitting",
+                          "rubber_ruler", "primary", "G1", "G3", "G4", "ecdf"}
     assert {"secondary", "G2", "mabbob"} <= missing           # absent blocks are reported, not invented
     r = pd.read_csv(tmp_path / "smoke" / "tables" / "rubber_ruler.csv")
     assert not r[r.order_kept].lira_changed.any()

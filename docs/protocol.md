@@ -29,12 +29,18 @@ Step 7: after retraining, stored LIRA runs come from the old selector. Move `res
 
 `analyse` can run at any time. Parts whose runs are missing are printed as NOT AVAILABLE and the gate reads `null`.
 
-`pilot` writes `gates/pilot_power.json` once: G1's power, from per-function A12 of VBS@C against L-BFGS-B on
-first-round frozen problems at the stake's dimension, and the number of stake runs present at that moment (must be 0).
-It also writes `tables/room.csv`, the room L-BFGS-B leaves by dimension and box-size stratum.
+`pilot` writes `gates/pilot.json` once, and only when every frozen problem has a current study: a go / no-go for the
+stake block (`go`, from the share of functions where VBS@C beats L-BFGS-B by at least 1e-4 on first-round frozen
+problems at the stake's dimension; see S-29), and the number of stake runs present at that moment (must be 0, or G1
+stays `null`). It also writes `tables/room.csv`, the room L-BFGS-B leaves by dimension and box-size stratum. Run the
+stake block only if `go` is true and `room.csv` shows room.
+
+Before any closed-loop LIRA run, read `stage_a_confusion.csv` (written by `analyse` once selectors exist): how often
+stage A leaves L-BFGS-B, how often wrongly, and how many boxes that need it are missed, for each delta.
 
 G1 is decided from the stake block alone: VBS@C beats L-BFGS-B at C with p < 0.05/3. Then 3p bounds the stake test's
-Holm-adjusted p in the primary family whatever the LIRA tests give, so LIRA cannot decide its own gate.
+Holm-adjusted p in the primary family whatever the LIRA tests give, so LIRA cannot decide its own gate. This is
+stricter than the proposal's Holm p < 0.05 (S-28).
 
 Each gate is written to `gates/<G>.json` the first time it is decided (not `null`) and is never recomputed: later
 `analyse` calls report the frozen decision with its date and commit. Delete the file to decide again.
